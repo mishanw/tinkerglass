@@ -283,7 +283,7 @@ static int is_zombie(pid_t pid) {
 /* The name of a program of the install, NULL for any other. */
 static const char *own_program(const char *exe) {
     char root[TGC_PATH_MAX];
-    P(root, TG_PATH_VENDOR_ROOT);
+    tgd_root_path(root, sizeof root);
     return strncmp(exe, root, strlen(root)) || exe[strlen(root)] != '/' ? NULL : strrchr(exe, '/') + 1;
 }
 static void stop_apps(void) {
@@ -420,20 +420,32 @@ static int stop_stock(int handover) {
     return 0;
 }
 
-static pid_t spawn_ui(const char *preload, int expected) {
+#define TG_G2_UI_DOMAIN "u:r:dji_glasses:s0"
+static pid_t spawn_ui(const char *preload, int expected, const char *real) {
     char ui[TGC_PATH_MAX], exp[16];
     tgc_path(ui, sizeof ui, TG_PATH_UI_BINARY);
     snprintf(exp, sizeof exp, "%d", expected);
+#ifdef TG_LAYOUT_DATA
+    char runcon[TGC_PATH_MAX];
+    tgc_path(runcon, sizeof runcon, "/system/bin/runcon");
+#else
+    (void)real;
+#endif
     pid_t pid = fork();
     if (pid != 0) return pid;
     /* child: only async-signal-safe-ish calls until exec */
     signal(SIGTERM, SIG_DFL);
     setenv("LD_PRELOAD", preload, 1);
     setenv("TG_EXPECT", exp, 1);
+#ifdef TG_LAYOUT_DATA
+    setenv("TG_CURRENT_DIR", real, 1);
+    execl(runcon, "runcon", TG_G2_UI_DOMAIN, ui, "-g", "-f", (char *)NULL);
+#else
 #ifdef TG_FLAT_PREFIX
-    setenv("TG_CURRENT_DIR", TG_PATH_CURRENT, 1);   /* for mods built for these goggles' other layout */
+    setenv("TG_CURRENT_DIR", TG_PATH_CURRENT, 1);
 #endif
     execl(ui, "dji_glasses", "-g", "-f", (char *)NULL);
+#endif
     _exit(127);
 }
 
@@ -552,7 +564,7 @@ static int new_tgd_refuses(const char *version_dir, char *why, size_t n) {
  * during the session doesn't change what a respawn loads), and the core processes of that version. */
 static char *load_version(const idx_t *x, int *expected, tgd_cores *cores, char *real, int *pin) {
     char cur[TGC_PATH_MAX];
-    tgc_path(cur, sizeof cur, TG_PATH_CURRENT);
+    tgd_current_path(cur, sizeof cur);
     if (!realpath(cur, real)) return NULL;
     char dir[96];
     idx_dirname(x, dir, sizeof dir);
@@ -581,7 +593,7 @@ static int session(int boot, int detach, int handover) {
     if (detach && daemonize() < 0) return tgd_fail("cannot detach: %s", strerror(errno));
     int admission = tgd_lock_vendor(LOCK_SH | (boot ? LOCK_NB : 0));
     if (boot && admission < 0) { tgc_log('W', "tgd", "boot: install lock unavailable, leaving stock UI"); return 0; }
-    if (admission < 0) return tgd_fail("cannot lock /vendor for session admission: %s", strerror(errno));
+    if (admission < 0) return tgd_fail("cannot lock %s for session admission: %s", tgd_root_contract(), strerror(errno));
     signal(SIGTERM, on_term);
     signal(SIGINT, on_term);
     signal(SIGPIPE, SIG_IGN);
@@ -633,7 +645,7 @@ static int session(int boot, int detach, int handover) {
         tgc_log('E', "tgd", "%s: index: %s", mode, err);
         return boot ? 0 : tgd_fail("index: %s", err);
     }
-    if (boot && !x.rc[0]) {
+    if (boot && !tgd_layout_data() && !x.rc[0]) {
         idx_free(&x);
         tgc_log('I', "tgd", "boot: current version has no boot rc, leaving stock UI");
         if (tgd_arm(0, err, sizeof err) < 0) tgc_log('W', "tgd", "boot: %s", err);
@@ -684,7 +696,12 @@ static int session(int boot, int detach, int handover) {
             return 0;
         }
 
-        if (plat_key_bypass(TG_BYPASS_KEY_CODE, BYPASS_POLL_MS)) {
+#ifdef TG_LAYOUT_DATA
+        int bypass = TG_G2_KEY_BUTTON_CODE;
+#else
+        int bypass = TG_BYPASS_KEY_CODE;
+#endif
+        if (plat_key_bypass(bypass, BYPASS_POLL_MS)) {
             tgc_log('I', "tgd", "boot: bypass key used, stock UI");
             set_last_boot("bypassed: BACK at power-on");
             boot_trigger_ensure();    /* one boot only: the next one starts us */
@@ -776,7 +793,7 @@ static int session(int boot, int detach, int handover) {
      * then no longer pauses boot start, but each boot runs long enough to turn tinkerglass off. */
     int attempt = boot;
     g_ui_taken = 1;
-    pid_t child = spawn_ui(preload, expected);
+    pid_t child = spawn_ui(preload, expected, real);
     started = tgc_mono_ms();
     write_session(mode, self, child, tgc_now_ms(), 0, real);
     cores_poll(&cores);    /* hub and link after the UI: they never delay the UI's start */
@@ -833,7 +850,7 @@ static int session(int boot, int detach, int handover) {
             char *npre = NULL;
             /* A version with its own tgd is that tgd's to load: its SDK or index may be ones
              * this one refuses. Decided once, so a later read error cannot change it. */
-            tgc_path(cur, sizeof cur, TG_PATH_CURRENT);
+            tgd_current_path(cur, sizeof cur);
             int hand = realpath(cur, nreal) && tgd_changes(nreal);
             if (hand) {
                 /* keeps a later commit from pruning the version before the exec */
@@ -846,7 +863,7 @@ static int session(int boot, int detach, int handover) {
                 char terr[300] = "";
                 if (tgd_tree_ensure(&nx, terr, sizeof terr) != 0) tgc_log('W', "tgd", "%s: %s", mode, terr);
                 npre = load_version(&nx, &nexp, &ncores, nreal, &npin);
-                if (!npre) snprintf(err, sizeof err, "cannot resolve %s", TG_PATH_CURRENT);
+                if (!npre) snprintf(err, sizeof err, "cannot resolve %s", tgd_current_contract());
                 idx_free(&nx);
             }
             close(selecting);
@@ -895,7 +912,7 @@ static int session(int boot, int detach, int handover) {
             clear_child_files();
             crashes = 0;
             window_start = tgc_mono_ms();
-            child = spawn_ui(preload, expected);
+            child = spawn_ui(preload, expected, real);
             started = tgc_mono_ms();
             healthy = 0;
             write_session(mode, self, child, tgc_now_ms(), 0, real);
@@ -912,7 +929,7 @@ static int session(int boot, int detach, int handover) {
             kill_child(child);
             take_after(&after, mode);   /* the console hands its apps on before it asks for the reload */
             clear_child_files();
-            child = spawn_ui(preload, expected);
+            child = spawn_ui(preload, expected, real);
             started = tgc_mono_ms();
             healthy = 0;
             write_session(mode, self, child, tgc_now_ms(), 0, real);
@@ -945,7 +962,7 @@ static int session(int boot, int detach, int handover) {
                 tgc_sleep_ms((int)RESPAWN_MS);
             }
             clear_child_files();
-            child = spawn_ui(preload, expected);
+            child = spawn_ui(preload, expected, real);
             started = tgc_mono_ms();
             healthy = 0;
             write_session(mode, self, child, tgc_now_ms(), 0, real);
@@ -993,7 +1010,7 @@ int cmd_check(void) {
     idx_t x;
     char err[300], cur[TGC_PATH_MAX], real[PATH_MAX], dir[96], f[PATH_MAX];
     if (tgd_load_current(&x, err, sizeof err) < 0) return tgd_fail("check: index: %s", err);
-    tgc_path(cur, sizeof cur, TG_PATH_CURRENT);
+    tgd_current_path(cur, sizeof cur);
     idx_dirname(&x, dir, sizeof dir);
     int rc = 0;
     if (!realpath(cur, real) || strcmp(dir, strrchr(real, '/') + 1)) rc = tgd_fail("check: cannot resolve %s", TG_PATH_CURRENT);
