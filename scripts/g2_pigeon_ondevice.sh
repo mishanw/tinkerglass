@@ -264,6 +264,14 @@ if [ -z "$PIGEON_NODE" ]; then
 fi
 log "  Pigeon online at $PIGEON_NODE"
 
+# Re-enable dji_sdrs_agent for keepalive: without it the die resets after ~45s.
+# The agent uses other interfaces; interface 6 (ADB) stays free for us.
+if [ "${1:-}" != "--sender-only" ]; then
+    setprop dji.sdrs_agent_service 1
+    sleep 2
+    log "  dji_sdrs_agent re-enabled for keepalive"
+fi
+
 iface="$d/$(basename "$d"):1.6"
 if [ "$(cat "$iface/bInterfaceClass")" != ff ] ||
    [ "$(cat "$iface/bInterfaceSubClass")" != 42 ] ||
