@@ -86,9 +86,7 @@
         "src": [
           "view/*.c",
           "capture_pigeon.c",
-          "pigeon/encoder.c",
           "pigeon/receiver.c",
-          "pigeon/sender.c",
           "pigeon/transport.c"
         ],
         "libs": [
@@ -97,8 +95,7 @@
         ],
         "cflags": [
           "-O3",
-          "-DCVBS_OUT_YUV",
-          "-DCVBS_ROW_SINK"
+          "-DCVBS_OUT_YUV"
         ]
       }
     },
