@@ -9,8 +9,9 @@
  * The transport (interface, endpoint, the stream's format) is that of LAP87/OpenDJI sdr/pigeon_sdr_daemon.c, MIT License,
  * Copyright (c) 2026 LAP87 (view/LICENSE.OpenDJI).
  *
- * What the stream does not have, and so this receiver does not either: a signal level (the samples are frequency, not
- * amplitude), receive gain or a choice of antennas (the die's chain 0 only).
+ * The die sends FM-S8 (frequency, not amplitude), so there is no direct signal level.
+ * The RTA7 hook's per-half auto-shift tier (mb[10]) is pinned via force_sh (mb[26]/mb[27])
+ * to prevent oscillation.  radio_gain() maps dB to a shift tier pushed via --force-shift.
  * The NF side file requests a tune. Only video sync proves reception. */
 #include "gen/tg_analog_contract.h"
 #include "view/radio.h"
@@ -232,10 +233,10 @@ static int pigeon_on_usb(void) {
     return found;
 }
 
-enum pigeon_action { START_RECEIVER, VERIFY_RECEIVER, TUNE_RECEIVER, RESTORE_STOCK };
+enum pigeon_action { START_RECEIVER, VERIFY_RECEIVER, TUNE_RECEIVER, RESTORE_STOCK, FORCE_SHIFT };
 static int run_pigeon(enum pigeon_action action, int nf) {
-    static const char *const args[] = { NULL, "--verify-running", "--tune", "--restore" };
-    static const char *const names[] = { "starting Pigeon", "verifying sender", "requesting Pigeon NF", "returning to DJI" };
+    static const char *const args[] = { NULL, "--verify-running", "--tune", "--restore", "--force-shift" };
+    static const char *const names[] = { "starting Pigeon", "verifying sender", "requesting Pigeon NF", "returning to DJI", "setting shift tier" };
     if (!is_path_tmpfs(PIGEON_STAGE)) {
         fprintf(stderr, "radio: missing dedicated Pigeon RAM stage\n");
         return -1;
@@ -559,6 +560,15 @@ void radio_gain(int db) {
     if (db < -40) db = -40; if (db > 40) db = 40;
     __atomic_store_n(&R.gain_db, db, __ATOMIC_RELEASE);
     R.gain_epoch++;
+    /* Map gain_db to a Pigeon die IQ8 shift tier and push it via the
+     * on-device script's --force-shift command.  The RTA7 hook reads
+     * mb[26]/mb[27] on every iteration.  Tier range: -4 (amplify weak
+     * signal) to +8 (attenuate strong).  Gain 0 dB = default tier 3. */
+    int tier = 3 - db / 6;
+    if (tier < -4) tier = -4;
+    if (tier > 8) tier = 8;
+    if (access(PIGEON_STAGE "/pigeon_nf.ready", F_OK) == 0)
+        run_pigeon(FORCE_SHIFT, tier);
 }
 void radio_gain_again(int db) { radio_gain(db); }
 void radio_fields(uint32_t run, uint32_t at, uint32_t len16) { (void)run; (void)at; (void)len16; }

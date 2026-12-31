@@ -131,6 +131,18 @@ initial_nf_applied() {
     [ "$reply" = "[pigeon_iq_tx] set_nf=$requested faults=0 mb9=$requested" ]
 }
 
+# Adjust the IQ8 shift tier on a running stream (no reset, no reconnect).
+if [ "${1:-}" = "--force-shift" ]; then
+    [ "$#" -eq 2 ] && [ -f "$STAGE/pigeon_nf.ready" ] || exit 12
+    tier=$2
+    case "$tier" in -[0-4]|[0-8]) ;; *) log "shift tier out of range -4..8"; exit 2;; esac
+    MB_SHIFT_TIER=$((0x0F800000 + 26 * 4))
+    MB_SHIFT_MAGIC=$((0x0F800000 + 27 * 4))
+    die "busybox devmem $(printf '0x%X' $MB_SHIFT_MAGIC) 32 0x53484654 && busybox devmem $(printf '0x%X' $MB_SHIFT_TIER) 32 $tier" || exit 7
+    log "Shift tier changed to $tier"
+    exit 0
+fi
+
 # This command must never fall through to reset or sender installation.
 if [ "${1:-}" = "--tune" ]; then
     [ "$#" -eq 2 ] && [ -f "$STAGE/pigeon_nf.ready" ] || exit 12
@@ -421,6 +433,24 @@ if ! initial_nf_applied "$initial_nf"; then
     fi
 fi
 log "Pigeon mailbox accepted initial NF $initial_nf with zero faults. RF sync still required."
+
+# Pin the IQ16→IQ8 shift tier so the RTA7 hook's per-half auto-shift doesn't
+# oscillate between weak (sh=-4) and clipping (sh=+6).  The mailbox words
+# mb[26]=tier and mb[27]=0x53484654 ("SHFT") are checked on every hook
+# iteration; no separate command is needed.
+#   Tier 3 (right-shift 3, ÷8) is the default: enough headroom for a strong
+#   nearby VTX without crushing weak signals to quantization noise.
+#   Override with TG_ANALOG_PIGEON_SHIFT (range -4..8).
+SHIFT_TIER=${TG_ANALOG_PIGEON_SHIFT:-3}
+MB_SHIFT_TIER=$((0x0F800000 + 26 * 4))   # mb[26]
+MB_SHIFT_MAGIC=$((0x0F800000 + 27 * 4))  # mb[27]
+SHFT_MAGIC=0x53484654
+shift_ok=$(die "busybox devmem $(printf '0x%X' $MB_SHIFT_MAGIC) 32 $SHFT_MAGIC 2>&1 && busybox devmem $(printf '0x%X' $MB_SHIFT_TIER) 32 $SHIFT_TIER 2>&1 && echo OK" | tr -d '\r')
+if echo "$shift_ok" | grep -q OK; then
+    log "Shift tier pinned to $SHIFT_TIER (force_sh via devmem)"
+else
+    log "WARNING: could not pin shift tier (busybox devmem unavailable?): $shift_ok"
+fi
 
 # NOW re-enable keepalive — pigeon_iq_tx is running and owns the bulk endpoints.
 # The agent uses other interfaces; it won't interfere with the running sender.
