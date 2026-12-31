@@ -394,8 +394,12 @@ int tg_mod_init(const tg_host *host)
         return 0;
     }
 
-#if TG_RECEIVER_LAYOUT != 2
-    /* G3/N3: hook into DJI's Embedded Wizard UI to add the ANALOG menu row. */
+    /* Hook into DJI's Embedded Wizard UI to suppress stock notifications
+     * ("connecting to Avata", "connection failed") and add the ANALOG menu row.
+     * G2 has the same EW framework as G3: all required symbols are present in
+     * libew_gls.so (verified from V01.15 dynsym dump, 2026-12-31).
+     * DuStatusMenuStatusMenuDataSource_onUavType is absent on G2 — the lazy
+     * dlsym in stock_ui.c handles this gracefully (title stays stock). */
     pthread_t th;
     pthread_attr_t a;
     pthread_attr_init(&a);
@@ -403,9 +407,6 @@ int tg_mod_init(const tg_host *host)
     int r = pthread_create(&th, &a, worker, NULL);
     pthread_attr_destroy(&a);
     if (r != 0) TG_LOG(H, TG_ERROR, "off: no worker thread");
-#else
-    TG_LOG(H, TG_INFO, "g2: skipping EW hooks (file-based activation only)");
-#endif
     if (analog_entry_start(host) != 0)   /* consumes the press files */
         TG_LOG(H, TG_ERROR, "off: no entry thread");
     return 0;   /* everything above only declined; the start stays healthy */

@@ -708,7 +708,7 @@ const RULES: CompatRule[] = [
   {
     id: "g2.input",
     title: "Raw input or Goggles 3 key assumption",
-    description: "Goggles 2 input is the Back button (event0, code 202) and the cyttsp5_mt touchpad (event7; contract keys_g2), not the Goggles 3 joystick/omc_keys or raw evdev keys; use the SDK UI APIs or contract keys_g2.",
+    description: "Goggles 2 input is the Back button (event0, code 202) and the cyttsp5_mt touchpad (event number varies by boot, contract keys_g2), not the Goggles 3 joystick/omc_keys or raw evdev keys; use the SDK UI APIs or contract keys_g2.",
     severity: "warning",
     targets: ["g2"],
     check(ctx) {

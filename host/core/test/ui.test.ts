@@ -9,7 +9,7 @@ const entry = { pid: 123, keys: 0, dropped: 0 };
 
 test("pressScript embeds the Goggles 2 touchpad script when given the G2 platform", () => {
   const g2 = pressScript(["BACK"], entry, 1000, "tok", "/tmp/state", "/tmp/req", "zv900");
-  assert.match(g2, /sendevent \/dev\/input\/event7 3 53 580/);
+  assert.match(g2, /sendevent "\$tg_pad" 3 53 580/);
   assert.match(g2, /sleep 0\.10/);
   assert.doesNotMatch(g2, /sendevent \/dev\/input\/event3 1 103/);
   assert.ok(g2.length < 8192, "the G2 BACK press script fits the shellExec command field");
@@ -33,7 +33,7 @@ test("deviceTransport uses the connected firmware's key platform", async () => {
   };
   const g2Commands = await commandsFor(g2FirmwareInfoFromBuild("10.00.81.84"));
   assert.equal(g2Commands.length, 1);
-  assert.match(g2Commands[0], /sendevent \/dev\/input\/event7 3 53 580/);
+  assert.match(g2Commands[0], /sendevent "\$tg_pad" 3 53 580/);
   assert.ok(!g2Commands[0].includes("event0 1 158"));
 
   const g3Commands = await commandsFor(undefined);

@@ -282,19 +282,14 @@ static int is_evdev(int fd) {
            minor(st.st_rdev) >= 64;   /* event0.. ; mice/js have lower minors */
 }
 
-static dev_t g_g2_touch_rdev;
-static int g_g2_touch_ok;
+#ifdef TG_LAYOUT_DATA
+#include "../../lib/ui/g2_touch.h"
+#include "g2_swipe.h"
+static _Thread_local g2_swipe home_swipe;
+#endif
 static int is_g2_touch(int fd) {
 #ifdef TG_LAYOUT_DATA
-    if (!g_g2_touch_ok) {
-        char p[64];
-        struct stat st;
-        snprintf(p, sizeof p, "%s/%s", TG_PATH_INPUT_DIR, TG_G2_KEY_TOUCH_DEV);
-        g_g2_touch_ok = stat(p, &st) == 0 ? 1 : -1;
-        if (g_g2_touch_ok > 0) g_g2_touch_rdev = st.st_rdev;
-    }
-    struct stat st;
-    return g_g2_touch_ok > 0 && fstat(fd, &st) == 0 && st.st_rdev == g_g2_touch_rdev;
+    return g2_touch_fd(fd);
 #else
     (void)fd;
     return 0;
@@ -334,6 +329,9 @@ static ssize_t ui_read(int fd, void *buf, size_t count) {
         int hidden_drop = __atomic_load_n(&g_popup_now, __ATOMIC_RELAXED) ||
             (__atomic_load_n(&g_hidden_now, __ATOMIC_RELAXED) && !__atomic_load_n(&g_alpha_now, __ATOMIC_RELAXED));
         if (hidden_drop) {
+#ifdef TG_LAYOUT_DATA
+            home_swipe = (g2_swipe){0};
+#endif
             if (is_g2_touch(fd)) {   /* the hidden G2 UI must not react to the touchpad behind an app */
                 __atomic_fetch_add(&g_kf_dropped, in, __ATOMIC_RELAXED);
                 int fl = fcntl(fd, F_GETFL);
@@ -365,6 +363,11 @@ static ssize_t ui_read(int fd, void *buf, size_t count) {
                              ntriggers, &fired);
         if (has_contact((struct input_event *)buf, n) && is_motion_touch(fd))
             n = kf_touch(&g_kf, (struct input_event *)buf, n, ndrop == ncodes);
+#ifdef TG_LAYOUT_DATA
+        if (!console || hidden_drop) home_swipe = (g2_swipe){0};
+        else if (n && is_g2_touch(fd) && g2_swipe_left(&home_swipe, buf, n))
+            fired = 1;
+#endif
         if (fired) {
             __atomic_store_n(&g_console_want, 1, __ATOMIC_RELEASE);
             worker_wake();

@@ -13,7 +13,7 @@ test("Goggles 3 key script uses the contract evdev key", () => {
 
 test("Goggles 2 key script drives the touchpad with tap, swipe and two-finger gestures", () => {
   const tap = keyScript("OK", "tap", 100, "zv900");
-  assert.match(tap, /sendevent \/dev\/input\/event7 3 57 1/);
+  assert.match(tap, /sendevent "\$tg_pad" 3 57 1/);
   assert.match(tap, /3 53 660/);
   assert.match(tap, /sleep 0\.10/);
   assert.match(tap, /3 57 -1/);
@@ -43,7 +43,7 @@ test("the platform comes from the connected firmware", () => {
 });
 
 test("pressKeys sends the Goggles 2 touchpad script for G2 firmware and evdev for G3", async () => {
-  for (const [platform, expectation] of [[g2FirmwareInfoFromBuild("10.00.81.84"), /event7 3 57 1/], [undefined, /event3 1 103 1/]] as const) {
+  for (const [platform, expectation] of [[g2FirmwareInfoFromBuild("10.00.81.84"), /"\$tg_pad" 3 57 1/], [undefined, /event3 1 103 1/]] as const) {
     const cmds: string[] = [];
     const dev: Device = {
       label: "fake",
@@ -55,5 +55,33 @@ test("pressKeys sends the Goggles 2 touchpad script for G2 firmware and evdev fo
     await pressKeys(dev, ["DOWN", "OK"], { gapMs: 0 });
     assert.equal(cmds.length, 1);
     assert.match(cmds[0], expectation);
+  }
+});
+
+test("G2 input follows the named touchpad and fails closed on missing or duplicate pads", { skip: process.platform === "win32" }, async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { spawnSync } = await import("node:child_process");
+  const root = mkdtempSync(join(tmpdir(), "tg-g2-input-"));
+  try {
+    const run = () => spawnSync("sh", ["-c", 'sendevent() { echo "$1"; }; ' +
+      keyScript("OK", "tap", 50, "zv900").replace("/sys/class/input", '"$MOCK_SYS"')],
+    { encoding: "utf8", env: { ...process.env, MOCK_SYS: root } });
+    const put = (id: number, name: string) => {
+      const dir = join(root, "event" + id, "device");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "name"), name + "\n");
+    };
+    put(7, "wheel_keys");
+    assert.notEqual(run().status, 0);
+    put(4, "cyttsp5_mt");
+    assert.deepEqual([...new Set(run().stdout.trim().split("\n"))], ["/dev/input/event4"]);
+    put(7, "cyttsp5_mt");
+    assert.notEqual(run().status, 0);
+    put(4, "wheel_keys");
+    assert.deepEqual([...new Set(run().stdout.trim().split("\n"))], ["/dev/input/event7"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

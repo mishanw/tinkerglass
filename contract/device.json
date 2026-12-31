@@ -241,7 +241,9 @@
       "code": 202
     },
     "touch": {
-      "dev": "event7",
+      "dev": "event4",
+      "name": "cyttsp5_mt",
+      "sys_dir": "/sys/class/input",
       "type": 3,
       "max": 1319,
       "tap_px": 40,

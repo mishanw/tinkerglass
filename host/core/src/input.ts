@@ -21,7 +21,12 @@ export function keyScript(name: KeyName, action: "tap" | "down" | "up" = "tap", 
                           platform: KeyPlatform = "zv902"): string {
   if (platform === "zv900") {
     const t = device.keys_g2.touch;
-    const node = `${device.paths.input_dir}/${t.dev}`;
+    // Refuse missing or ambiguous touchpads. Numeric event IDs vary with boot order.
+    const select = `tg_pad=; tg_count=0; for tg_dev in ${t.sys_dir}/event[0-9]*; do ` +
+      `[ -r "$tg_dev/device/name" ] || continue; read -r tg_name < "$tg_dev/device/name"; ` +
+      `[ "$tg_name" = "${t.name}" ] || continue; tg_pad=${device.paths.input_dir}/\${tg_dev##*/}; ` +
+      `tg_count=$((tg_count+1)); done; [ "$tg_count" = 1 ]`;
+    const node = '"$tg_pad"';
     const ABS = 3, SLOT = 47, X = 53, Y = 54, TRACKING = 57;
     const ev = (type: number, code: number, value: number) => `sendevent ${node} ${type} ${code} ${value}`;
     const syn = () => ev(0, 0, 0);
@@ -33,22 +38,23 @@ export function keyScript(name: KeyName, action: "tap" | "down" | "up" = "tap", 
     // The kernel drops an absolute position equal to the slot's last value; reset the slot to the
     // corner while no finger is down so the initial contact and the move are always delivered.
     const prime = (slot: number) => `${ev(ABS, SLOT, slot)} && ${ev(ABS, X, 0)} && ${ev(ABS, Y, 0)} && ${syn()}`;
-    if (action === "down") return `${prime(0)} && ${slotDown(0, 1, c, c)}`;
-    if (action === "up") return slotUp(0);
+    const withPad = (command: string) => `( ${select} && ${command} )`;
+    if (action === "down") return withPad(`${prime(0)} && ${slotDown(0, 1, c, c)}`);
+    if (action === "up") return withPad(slotUp(0));
     if (name === "BACK") {
       const down = `${ev(ABS, SLOT, 0)} && ${ev(ABS, TRACKING, 1)} && ${ev(ABS, X, c - 80)} && ${ev(ABS, Y, c)} && ` +
         `${ev(ABS, SLOT, 1)} && ${ev(ABS, TRACKING, 2)} && ${ev(ABS, X, c + 80)} && ${ev(ABS, Y, c)} && ${syn()}`;
       const up = `${ev(ABS, SLOT, 0)} && ${ev(ABS, TRACKING, -1)} && ${ev(ABS, SLOT, 1)} && ${ev(ABS, TRACKING, -1)} && ${syn()}`;
-      return `${prime(0)} && ${prime(1)} && ${down} && sleep ${hold} && ${up}`;
+      return withPad(`${prime(0)} && ${prime(1)} && ${down} && sleep ${hold} && ${up}`);
     }
-    if (name === "OK") return `${prime(0)} && ${slotDown(0, 1, c, c)} && sleep ${hold} && ${slotUp(0)}`;
+    if (name === "OK") return withPad(`${prime(0)} && ${slotDown(0, 1, c, c)} && sleep ${hold} && ${slotUp(0)}`);
     const dx = name === "LEFT" ? -delta : name === "RIGHT" ? delta : 0;
     const dy = name === "UP" ? -delta : name === "DOWN" ? delta : 0;
     const axis = dx ? X : Y, to = Math.max(0, Math.min(t.max, c + (dx || dy)));
     // One move: each sendevent is a shell process, and the gesture must finish within the
     // contract's swipe time (which also bounds a slow finger).
     const move = `${ev(ABS, axis, to)} && ${syn()}`;
-    return `${prime(0)} && ${slotDown(0, 1, c, c)} && sleep 0.02 && ${move} && sleep 0.02 && ${slotUp(0)}`;
+    return withPad(`${prime(0)} && ${slotDown(0, 1, c, c)} && sleep 0.02 && ${move} && sleep 0.02 && ${slotUp(0)}`);
   }
   const k = device.keys[name];
   const node = `${device.paths.input_dir}/${k.dev}`;
