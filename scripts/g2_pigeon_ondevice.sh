@@ -415,6 +415,36 @@ actual=$(die 'busybox base64 -d /tmp/tx.b64 > /tmp/iq.new && chmod 755 /tmp/iq.n
 log "Sender verified, starting with halves=$HALVES"
 die 'mv /tmp/iq.new /tmp/pigeon_iq_tx && rm -f /tmp/tx.b64' || exit 8
 initial_nf=$((2284 + FREQ - 5470))
+
+# Apply full radio config via CMD_APPLY_CFG (command 9) before the stream starts.
+# This sets NF + BW + antenna + gain atomically and triggers the RTOS msg 0x1d
+# state machine. Without this, the DFE bandwidth may be left in whatever the
+# stock digital firmware used. BW 4 = 10 MHz (15.36 MSPS). Antenna 3 = both.
+# Gain 22 = default from HaloOS. The hook validates: NF in [0x0824,0x0AB2],
+# BW in {3,4,5}, antenna in {1,2,3}.
+MB_CMD=$((0x0F800000 + 2 * 4))
+MB3=$((0x0F800000 + 3 * 4))
+MB4=$((0x0F800000 + 4 * 4))
+MB18=$((0x0F800000 + 18 * 4))
+MB19=$((0x0F800000 + 19 * 4))
+MB13=$((0x0F800000 + 13 * 4))
+APPLY_NF=$(printf '0x%X' "$initial_nf")
+APPLY_BW=4
+APPLY_ANT=3
+APPLY_GAIN="${TG_ANALOG_PIGEON_GAIN:-22}"
+die "
+  busybox devmem $(printf '0x%X' $MB3) 32 $APPLY_NF && \
+  busybox devmem $(printf '0x%X' $MB4) 32 $APPLY_BW && \
+  busybox devmem $(printf '0x%X' $MB18) 32 $APPLY_ANT && \
+  busybox devmem $(printf '0x%X' $MB19) 32 $APPLY_GAIN && \
+  busybox devmem $(printf '0x%X' $MB_CMD) 32 9
+" && {
+    sleep 1
+    result=$(die "busybox devmem $(printf '0x%X' $MB13) 32 2>/dev/null" | tr -d '\r') || result=ERR
+    cmd_state=$(die "busybox devmem $(printf '0x%X' $MB_CMD) 32 2>/dev/null" | tr -d '\r') || cmd_state=ERR
+    log "  CMD_APPLY_CFG: NF=$APPLY_NF BW=$APPLY_BW ant=$APPLY_ANT gain=$APPLY_GAIN -> mb13=$result cmd=$cmd_state"
+} || log "  WARNING: CMD_APPLY_CFG failed (busybox devmem unavailable?)"
+
 request_nf "$initial_nf" || exit 9
 die "busybox nohup /tmp/pigeon_iq_tx $HALVES </dev/null >/tmp/iq_tx.log 2>&1 & echo \$! >/tmp/iq.pid" || log "launch channel closed unexpectedly, checking PID"
 sleep 1
@@ -444,6 +474,22 @@ MB_SHIFT_TIER=$((0x0F800000 + 26 * 4))
 die "busybox devmem $(printf '0x%X' $MB_SHIFT_MAGIC) 32 0x53484654 && busybox devmem $(printf '0x%X' $MB_SHIFT_TIER) 32 $SHIFT_TIER" && \
     log "  Shift tier pinned to $SHIFT_TIER" || \
     log "  WARNING: could not pin shift tier (busybox devmem failed)"
+
+# Diagnostic snapshot: read mailbox state so the host log shows whether the
+# radio is actually streaming and what the signal level looks like.
+MB_SEQ=$((0x0F800000 + 8 * 4))    # mb[8]  = write sequence (halves written)
+MB_SH=$((0x0F800000 + 10 * 4))    # mb[10] = active shift tier
+MB_PK=$((0x0F800000 + 11 * 4))    # mb[11] = peak IQ8 magnitude
+MB_NF9=$((0x0F800000 + 9 * 4))    # mb[9]  = last applied NF
+sleep 2
+diag=$(die "
+  seq=\$(busybox devmem $(printf '0x%X' $MB_SEQ) 32 2>/dev/null) || seq=ERR
+  sh=\$(busybox devmem $(printf '0x%X' $MB_SH) 32 2>/dev/null) || sh=ERR
+  pk=\$(busybox devmem $(printf '0x%X' $MB_PK) 32 2>/dev/null) || pk=ERR
+  nf=\$(busybox devmem $(printf '0x%X' $MB_NF9) 32 2>/dev/null) || nf=ERR
+  echo seq=\$seq sh=\$sh pk=\$pk nf=\$nf
+" | tr -d '\r') || diag="read failed"
+log "  Mailbox diag: $diag"
 
 # NOW re-enable keepalive — pigeon_iq_tx is running and owns the bulk endpoints.
 # The agent uses other interfaces; it won't interfere with the running sender.
