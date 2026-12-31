@@ -335,8 +335,8 @@ static int run_pigeon(int restore, int nf) {
 static void mark_nf_ready(void) {
     const char *path = PIGEON_STAGE "/pigeon_nf.ready";
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd >= 0) { write(fd, "1\n", 2); close(fd); }
-    fprintf(stderr, "radio: pigeon_nf.ready created — runtime tune enabled\n");
+    if (fd >= 0) { write(fd, "1\n", 2); close(fd); fprintf(stderr, "radio: pigeon_nf.ready created — runtime tune enabled\n"); }
+    else fprintf(stderr, "radio: pigeon_nf.ready write failed: %s\n", strerror(errno));
 }
 
 int radio_load(const char *hook, const volatile int *stop) {
@@ -369,11 +369,14 @@ int radio_load(const char *hook, const volatile int *stop) {
             if (i % 5 == 4) fprintf(stderr, "radio: waiting for samples (%d/30)...\n", i + 1);
             usleep(500000);
         }
-        fprintf(stderr, "radio: bringup succeeded but no samples after 15 s\n"); fflush(stderr);
-    } else {
-        fprintf(stderr, "radio: bringup failed (rc=%d).\n", rc); fflush(stderr);
+        /* Bringup succeeded (die alive, pigeon_iq_tx running) but no RF
+         * signal yet — still return success so the service stays up and
+         * the viewer shows "no signal" rather than giving up entirely. */
+        fprintf(stderr, "radio: bringup ok, no signal yet — service stays alive\n"); fflush(stderr);
+        mark_nf_ready();
+        return 0;
     }
-    fprintf(stderr, "radio: the Pigeon die sends no samples.\n"); fflush(stderr);
+    fprintf(stderr, "radio: bringup failed (rc=%d).\n", rc); fflush(stderr);
     return -1;
 }
 int radio_stock(int wait) { (void)wait; return run_pigeon(1, 0) == 0 ? 0 : -1; }
