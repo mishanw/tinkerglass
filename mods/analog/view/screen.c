@@ -128,12 +128,7 @@ static int lease_take(void) {
         char line[64];
         memset(line, ' ', sizeof line);
         /* the joystick pushed up is ours while the UI shows nothing that takes the buttons: the quick bar (quickkey.c) */
-#if TG_RECEIVER_LAYOUT == 2
-        /* G2 Pigeon: the viewer renders on its own plane4, so the DJI GUI must be fully hidden */
-        int n = snprintf(line, sizeof line, "%d alpha=0 keys=%d", (int)getpid(), TG_KEY_UP_CODE);
-#else
         int n = snprintf(line, sizeof line, "%d alpha=255 keys=%d", (int)getpid(), TG_KEY_UP_CODE);
-#endif
         line[n] = ' '; line[sizeof line - 1] = '\n';
         if (ftruncate(fd, 0) < 0 || pwrite(fd, line, sizeof line, 0) < 0) { close(fd); return -1; }
         for (int i = 0; i < 50; i++) {
@@ -244,7 +239,12 @@ int screen_timing(int *h, int *v) { *h = S.h; *v = S.v; return S.h ? 0 : -1; }
 
 int screen_stop(int h, int v) {
     H.wait_sync(S.disp);
+#if TG_RECEIVER_LAYOUT == 2
+    (void)h; (void)v;
+    return H.output(S.disp, 0) ? -1 : 0;
+#else
     return H.output(S.disp, 0) || timing_set(h, v) ? -1 : 0;
+#endif
 }
 
 int screen_start(void) {
@@ -276,7 +276,9 @@ int screen_open(int w, int h, int (*wait)(void)) {
     if ((r = H.blending_set(S.disp, S.plane, &b)) || (r = H.on_frame_cycle(S.disp, S.plane, on_pop, NULL))) {
         fprintf(stderr, "screen: plane setup: %d\n", r); return -1;
     }
+#if TG_RECEIVER_LAYOUT != 2
     timing_open();
+#endif
     return 0;
 }
 
