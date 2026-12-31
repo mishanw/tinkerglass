@@ -422,6 +422,12 @@ initial_nf=$((2284 + FREQ - 5470))
 # stock digital firmware used. BW 4 = 10 MHz (15.36 MSPS). Antenna 3 = both.
 # Gain 22 = default from HaloOS. The hook validates: NF in [0x0824,0x0AB2],
 # BW in {3,4,5}, antenna in {1,2,3}.
+#
+# GATING: CMD_APPLY_CFG requires (cfg0 & 0xFFFF) == 1 in the RTOS AMT RX
+# context. This field is set by the CP 0x12 parser during boot. If cfg0 != 1,
+# the command silently does nothing (mb[13] stays 0). We probe the context
+# first and try to prime cfg0 if needed. The context pointer lives at RTOS
+# address 0x101D6A74; the config struct is at ctx + 0x20F1C.
 MB_CMD=$((0x0F800000 + 2 * 4))
 MB3=$((0x0F800000 + 3 * 4))
 MB4=$((0x0F800000 + 4 * 4))
@@ -432,18 +438,74 @@ APPLY_NF=$(printf '0x%X' "$initial_nf")
 APPLY_BW=4
 APPLY_ANT=3
 APPLY_GAIN="${TG_ANALOG_PIGEON_GAIN:-22}"
-die "
-  busybox devmem $(printf '0x%X' $MB3) 32 $APPLY_NF && \
-  busybox devmem $(printf '0x%X' $MB4) 32 $APPLY_BW && \
-  busybox devmem $(printf '0x%X' $MB18) 32 $APPLY_ANT && \
-  busybox devmem $(printf '0x%X' $MB19) 32 $APPLY_GAIN && \
-  busybox devmem $(printf '0x%X' $MB_CMD) 32 9
-" && {
+
+# Probe the RTOS AMT RX context via CMD_PEEK32 (command 1).
+# Read ctx pointer at 0x101D6A74, then cfg0 at ctx + 0x20F1C.
+probe_rtos_cfg() {
+    die "
+      busybox devmem $(printf '0x%X' $MB3) 32 0x101D6A74 && \
+      busybox devmem $(printf '0x%X' $MB4) 32 1 && \
+      busybox devmem $(printf '0x%X' $MB_CMD) 32 1
+    " || return 1
     sleep 1
+    local ctx_raw
+    ctx_raw=$(die "busybox devmem 0x0F580000 32 2>/dev/null" | tr -d '\r') || return 1
+    local ctx=$((ctx_raw))
+    if [ "$ctx" -eq 0 ] 2>/dev/null; then
+        log "  RTOS AMT RX context pointer is NULL — CP may not be initialized"
+        return 2
+    fi
+    local cfg_addr=$(printf '0x%X' $((ctx + 0x20F1C)))
+    die "
+      busybox devmem $(printf '0x%X' $MB3) 32 $cfg_addr && \
+      busybox devmem $(printf '0x%X' $MB4) 32 1 && \
+      busybox devmem $(printf '0x%X' $MB_CMD) 32 1
+    " || return 1
+    sleep 1
+    local cfg0_raw
+    cfg0_raw=$(die "busybox devmem 0x0F580000 32 2>/dev/null" | tr -d '\r') || return 1
+    local cfg0=$((cfg0_raw & 0xFFFF))
+    log "  RTOS probe: ctx=$ctx_raw cfg_addr=$cfg_addr cfg0=$cfg0_raw (low16=$cfg0)"
+    echo "$cfg0"
+}
+
+send_apply_cfg() {
+    die "
+      busybox devmem $(printf '0x%X' $MB3) 32 $APPLY_NF && \
+      busybox devmem $(printf '0x%X' $MB4) 32 $APPLY_BW && \
+      busybox devmem $(printf '0x%X' $MB18) 32 $APPLY_ANT && \
+      busybox devmem $(printf '0x%X' $MB19) 32 $APPLY_GAIN && \
+      busybox devmem $(printf '0x%X' $MB_CMD) 32 9
+    " || return 1
+    sleep 1
+    local result cmd_state
     result=$(die "busybox devmem $(printf '0x%X' $MB13) 32 2>/dev/null" | tr -d '\r') || result=ERR
     cmd_state=$(die "busybox devmem $(printf '0x%X' $MB_CMD) 32 2>/dev/null" | tr -d '\r') || cmd_state=ERR
     log "  CMD_APPLY_CFG: NF=$APPLY_NF BW=$APPLY_BW ant=$APPLY_ANT gain=$APPLY_GAIN -> mb13=$result cmd=$cmd_state"
-} || log "  WARNING: CMD_APPLY_CFG failed (busybox devmem unavailable?)"
+    [ "$result" = "0x00000001" ] || [ "$result" = "0x00000001" ] 2>/dev/null
+}
+
+cfg0_val=$(probe_rtos_cfg 2>/dev/null) || cfg0_val=""
+if [ "$cfg0_val" = "1" ]; then
+    log "  RTOS cfg0=1 — CMD_APPLY_CFG should work"
+    send_apply_cfg || log "  WARNING: CMD_APPLY_CFG returned mb13!=1 despite cfg0=1"
+elif [ -n "$cfg0_val" ] && [ "$cfg0_val" != "1" ]; then
+    log "  RTOS cfg0=$cfg0_val (not 1) — trying to prime it"
+    # Read ctx again and write cfg0=1 at ctx + 0x20F1C
+    ctx_raw=$(die "busybox devmem 0x101D6A74 32 2>/dev/null" | tr -d '\r') || ctx_raw=""
+    if [ -n "$ctx_raw" ] && [ "$((ctx_raw))" -ne 0 ] 2>/dev/null; then
+        cfg_addr=$(printf '0x%X' $(($((ctx_raw)) + 0x20F1C)))
+        die "busybox devmem $cfg_addr 16 1" && {
+            log "  Primed cfg0=1 at $cfg_addr"
+            send_apply_cfg || log "  WARNING: CMD_APPLY_CFG still failed after priming"
+        } || log "  WARNING: could not write cfg0 at $cfg_addr"
+    else
+        log "  Cannot prime: ctx pointer unavailable"
+    fi
+else
+    log "  RTOS probe failed — trying CMD_APPLY_CFG anyway"
+    send_apply_cfg || log "  WARNING: CMD_APPLY_CFG likely failed (cfg0 unknown)"
+fi
 
 request_nf "$initial_nf" || exit 9
 die "busybox nohup /tmp/pigeon_iq_tx $HALVES </dev/null >/tmp/iq_tx.log 2>&1 & echo \$! >/tmp/iq.pid" || log "launch channel closed unexpectedly, checking PID"
