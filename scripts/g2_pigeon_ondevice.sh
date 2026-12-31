@@ -104,11 +104,18 @@ if [ "${1:-}" = "--tune" ]; then
     [ "$#" -eq 2 ] && [ -f "$STAGE/pigeon_nf.ready" ] || exit 12
     d=/sys/bus/usb/devices/2-1
     iface="$d:1.6"
-    [ "$(getprop init.svc.dji_sdrs_agent)" = stopped ] &&
-        [ "$(cat "$d/idVendor")" = 2ca3 ] && [ "$(cat "$d/idProduct")" = 5002 ] &&
-        [ "$(cat "$iface/bInterfaceClass")" = ff ] &&
-        [ "$(cat "$iface/bInterfaceSubClass")" = 42 ] &&
-        [ "$(cat "$iface/bInterfaceProtocol")" = 01 ] &&
+    # Stop the DJI agent if it restarted since bringup
+    if [ "$(getprop init.svc.dji_sdrs_agent)" != stopped ]; then
+        log "Tune: stopping dji_sdrs_agent"
+        setprop dji.sdrs_agent_service 0
+        sleep 2
+        [ "$(getprop init.svc.dji_sdrs_agent)" = stopped ] || { log "Tune: agent did not stop"; exit 7; }
+    fi
+    [ "$(cat "$d/idVendor" 2>/dev/null)" = 2ca3 ] &&
+        [ "$(cat "$d/idProduct" 2>/dev/null)" = 5002 ] &&
+        [ "$(cat "$iface/bInterfaceClass" 2>/dev/null)" = ff ] &&
+        [ "$(cat "$iface/bInterfaceSubClass" 2>/dev/null)" = 42 ] &&
+        [ "$(cat "$iface/bInterfaceProtocol" 2>/dev/null)" = 01 ] &&
         [ -d "$iface/ep_06" ] && [ -d "$iface/ep_87" ] || exit 7
     PIGEON_NODE=$(printf '/dev/bus/usb/%03d/%03d' "$(cat "$d/busnum")" "$(cat "$d/devnum")")
     request_nf "$2" || exit 9
