@@ -26,9 +26,15 @@
 #define FRM_SIZE 0x330
 #define U32(p, o) (*(uint32_t *)((uint8_t *)(p) + (o)))
 #define PTR(p, o) (*(void **)((uint8_t *)(p) + (o)))
+#if TG_RECEIVER_LAYOUT == 2 /* G2 (E3T): smaller frame struct, plane_cnt at 0x80 */
+enum { FRM_MEM = 0x20, FRM_FMT = 0x28, FRM_W = 0x38, FRM_H = 0x3c, FRM_STRIDE = 0x40, FRM_LUMA_H = 0x48,
+       FRM_LUMA_SIZE = 0x4c, FRM_UV_STRIDE = 0x50, FRM_UV_OFF = 0x54, FRM_UV_H = 0x58, FRM_UV_SIZE = 0x5c,
+       FRM_PLANES = 0x80, FMT_NV12 = 2 };
+#else /* G3 / N3 */
 enum { FRM_MEM = 0x20, FRM_FMT = 0x28, FRM_W = 0x38, FRM_H = 0x3c, FRM_STRIDE = 0x40, FRM_LUMA_H = 0x4c,
        FRM_LUMA_SIZE = 0x50, FRM_UV_STRIDE = 0x5c, FRM_UV_OFF = 0x60, FRM_UV_H = 0x68, FRM_UV_SIZE = 0x6c,
        FRM_PLANES = 0xb0, FMT_NV12 = 2 };
+#endif
 
 typedef struct { const char *name; void *attach, *detach, *rsv; } hal_dev_t;
 typedef struct __attribute__((packed)) {
