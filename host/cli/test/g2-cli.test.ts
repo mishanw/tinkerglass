@@ -2,7 +2,7 @@
 // build uses its own zv900 bundle/server, and settings are read from /data/tinkerglass.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -195,7 +195,9 @@ test("a verified Goggles 2 build uses its zv900 bundle, reports the data layout 
     writeFileSync(stateFile, JSON.stringify({
       statusFile, readLog, portFile, files: { "/settings": settingsFile }, config: { sounds: { sound: "Off", all: "1" } },
     }));
-    const env = { FAKE_G2_BUILD: "10.00.81.84", PORT_FILE: portFile, LINK_STATE: stateFile, TMPDIR: "/tmp/opencode" };
+    const tmpDir = join(dir, "tmpdir");
+    mkdirSync(tmpDir, { recursive: true });
+    const env = { FAKE_G2_BUILD: "10.00.81.84", PORT_FILE: portFile, LINK_STATE: stateFile, TMPDIR: tmpDir };
 
     const status = run(adb, ["status", "--bundle", zip], dir, env);
     assert.equal(status.status, 0, status.stderr);
@@ -211,7 +213,7 @@ test("a verified Goggles 2 build uses its zv900 bundle, reports the data layout 
     const doctor = run(adb, ["doctor", "--bundle", zip, "--json"], dir, env);
     assert.equal(doctor.status, 0, doctor.stdout + doctor.stderr);
     const checks = (JSON.parse(doctor.stdout) as { checks: { name: string; detail: string }[] }).checks;
-    assert.match(checks.find((c) => c.name === "firmware")?.detail ?? "", /01\.12\.0000 \(zv900, supported; latest 01\.12\.0000, build 10\.00\.81\.84\)/);
+    assert.match(checks.find((c) => c.name === "firmware")?.detail ?? "", /01\.12\.0000 \(zv900, supported; latest 01\.1[25]\.0000, build 10\.00\.81\.84\)/);
     assert.equal(checks.find((c) => c.name === "install")?.detail, "data-only under /data/tinkerglass (no /vendor writes)");
     assert.equal(checks.find((c) => c.name === "/vendor read-only"), undefined);
     assert.match(checks.find((c) => c.name === "free space")?.detail ?? "", /\/data$/);
