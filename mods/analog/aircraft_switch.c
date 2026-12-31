@@ -365,8 +365,8 @@ static void *worker(void *arg)
                 playback_start(H, g_dir);
                 see_through_start(H);
                 clip_poll_start(H);
-                stock_ui_start(H);
 #endif
+                stock_ui_start(H);
             }
             return NULL;
         }

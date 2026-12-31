@@ -29,7 +29,7 @@ RECEIPT="$BENCH/last-stage.sha256"
 STAGE_DEVICE="/data/tinkerglass/pigeon"
 VENDOR_DIR="${TG_PIGEON_VENDOR_DIR:-}"
 MODE="stage"
-LOCK_5G8=""
+LOCK_5G8="--lock-5g8-search"
 
 adb_cmd() {
     local args=("$ADB")
@@ -47,7 +47,8 @@ while [ $# -gt 0 ]; do
         --serial)      SERIAL="$2"; shift 2 ;;
         --vendor-dir)  VENDOR_DIR="$2"; shift 2 ;;
         --lock-5g8)    LOCK_5G8="--lock-5g8-search"; shift ;;
-        *) echo "Usage: $0 --vendor-dir <path> [--freq MHz] [--serial SERIAL] [--lock-5g8] [--verify|--verify-running]" >&2; exit 1 ;;
+        --no-lock-5g8) LOCK_5G8=""; shift ;;
+        *) echo "Usage: $0 --vendor-dir <path> [--freq MHz] [--serial SERIAL] [--lock-5g8|--no-lock-5g8] [--verify|--verify-running]" >&2; exit 1 ;;
     esac
 done
 
