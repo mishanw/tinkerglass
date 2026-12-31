@@ -715,7 +715,7 @@ static void hud_sample(hud_in_t *in) {
     in->bars_beside = g_width < TG_SCREEN_W;         /* black bars beside a 4:3 picture */
 }
 
-static void status(int mhz) {
+static void status(int mhz, int locking) {
     static unsigned fields, synced, lines, on_time, line_ctr;
     static video_t v = VIDEO_INIT;
     static video_t vp;
@@ -731,9 +731,21 @@ static void status(int mhz) {
     const unsigned all = D.line_ctr - line_ctr, kept = all ? (D.hsync_on_time - on_time) * 100 / all : 0;
     jumps = g_jumps; steps = g_steps; lines = g_lines; line_ctr = D.line_ctr; on_time = D.hsync_on_time;
     const video_second_t sec = { .fields = n, .clear = ok, .noise = pct, .syncs = l, .on_time = kept };
-    const int locking = g_fields < 60;
     const int video = phase_only() ? video_phase_next(&vp, &sec, locking) : video_next(&v, &sec, locking);
     const int link = video_link(&sec, locking);
+#if TG_RECEIVER_LAYOUT == 2
+    /* Bench trace only. Cycle callbacks return buffers and do not prove visibility. */
+    const char *trace = getenv("TG_G2_TRACE");
+    if (trace && !strcmp(trace, "1")) {
+        screen_stats_t ds;
+        screen_stats(&ds);
+        fprintf(stderr, "g2_trace us=%llu mhz=%d fields=%u clear=%u total_lines=%u on_time_pct=%u noise_pct=%u acquiring=%d link=%d video=%d "
+                        "attempt_total=%u accepted_total=%u recycled_total=%u inferred_drop_total=%u "
+                        "push_error_total=%u mem_sync_error_total=%u\n",
+                (unsigned long long)now_us(), mhz, n, ok, all, kept, pct, locking, link, video,
+                ds.pushed, ds.accepted, ds.shown, ds.dropped, ds.errors, ds.sync_errors);
+    }
+#endif
     const int battery = hud_battery_known();
     __atomic_store_n(&g_video, video, __ATOMIC_RELAXED);
     const int db = phase_only() ? 0 : signal_db(peak, gain);
@@ -743,7 +755,7 @@ static void status(int mhz) {
     /* It is on flash: at once when something changed, else every 3 s (the service waits 6) */
     static int was = -1, same;
     const int now = link | video << 1 | (D.out_h == 288) << 2 | battery << 3;
-    if (g_fields >= 60 && now == was && ++same < 3) return;
+    if (!locking && now == was && ++same < 3) return;
     if (later(LATER_STATUS, g_status, t)) { was = now; same = 0; }
 }
 
@@ -807,7 +819,12 @@ static void flight_report(int mhz, uint64_t t, uint64_t start) {
     char share[48] = "";
     if (at > 0) snprintf(share, sizeof share, " | antennas %.0f/%.0f/%.0f/%.0f %%", ap[0] * 100 / at, ap[1] * 100 / at, ap[2] * 100 / at, ap[3] * 100 / at);
     single0 += one; pair0 += two;
-    flight_log("t=%.0f %d MHz bw=%s fields/s=%.1f synced=%u%% noise=%.1f%% signal_db=%d gain=%d | lost: decoder %.2f%% ring %.2f%% "
+    if (phase_only()) {
+        flight_log("t=%.0f %d MHz FM-S8 fields/s=%.1f clear=%u/%u large_steps=%.1f%% decoder_lost=%.2f%% rx_lost=%.2f%% level=unavailable",
+                   (t - start) / 1e6, mhz, f / s, V.synced - synced0, f,
+                   g_steps != steps0 ? (g_jumps - jumps0) * 100.0 / (g_steps - steps0) : 0,
+                   (g_lost - lost0) * 100.0 / rate, (r.ring_lost - r0.ring_lost) * 100.0 / rate);
+    } else flight_log("t=%.0f %d MHz bw=%s fields/s=%.1f synced=%u%% noise=%.1f%% signal_db=%d gain=%d | lost: decoder %.2f%% ring %.2f%% "
                "pauses %u (%.0f ms) | gain changes %u, restarts %u | hook %.1f cycles/sample, usb %.1f | pairs %u%%%s",
                (t - start) / 1e6, mhz, (g_flags & IQP_F_BW(15)) == IQP_F_BW(5) ? "20" : "10", f / s, f ? (V.synced - synced0) * 100 / f : 0,
                g_steps - steps0 ? (g_jumps - jumps0) * 100.0 / (g_steps - steps0) : 0, signal_db(pk, pk_gain), pk_gain,
@@ -816,6 +833,10 @@ static void flight_report(int mhz, uint64_t t, uint64_t start) {
                r.packed - r0.packed ? (double)(r.usb_cycles - r0.usb_cycles) / (r.packed - r0.packed) : 0, one + two ? two * 100u / (one + two) : 0u, share);
     last = t; lost0 = g_lost; jumps0 = g_jumps; steps0 = g_steps; fields0 = V.fields; synced0 = V.synced; r0 = r;
 }
+
+#if TG_RECEIVER_LAYOUT == 2
+#include "display_test.h"
+#endif
 
 int main(int argc, char **argv) {
     int mhz = 0, secs = 0, antennas = RADIO_ALL;
@@ -827,6 +848,10 @@ int main(int argc, char **argv) {
     struct sigaction sa = { .sa_handler = on_signal };
     sigaction(SIGINT, &sa, NULL); sigaction(SIGTERM, &sa, NULL); sigaction(SIGHUP, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
+#if TG_RECEIVER_LAYOUT == 2
+    if (argc == 2 && !strcmp(argv[1], "display-test"))
+        _exit(display_test(PIC_W, PIC_H, &g_exit));
+#endif
     if (argc == 3 && !strcmp(argv[1], "serve")) return service(TG_PATH_ANALOG_DIR, "/proc/self/exe", argv[2], &g_exit);
     if (argc == 3 && !strcmp(argv[1], "load")) return radio_load(argv[2], &g_exit) < 0 ? (radio_stock(1), 1) : 0;
     if (argc == 2 && !strcmp(argv[1], "stock")) return gfsk_back(), radio_stock(1) < 0;
@@ -933,8 +958,9 @@ int main(int argc, char **argv) {
         } else if (end) { fprintf(stderr, "the stream broke\n"); rc = 1; break; }
         const uint64_t t = now_us();
         if (!g_status && t - last >= 2000000) { report((t - last) / 1e6); last = t; }
-        if (g_status && t - last >= (g_fields < 60 ? 250000 : 1000000)) {
-            status(mhz); clock_keep(); last = t;
+        const int acquiring = video_acquiring(phase_only(), g_fields, t - start);
+        if (g_status && t - last >= (acquiring ? 250000 : 1000000)) {
+            status(mhz, acquiring); clock_keep(); last = t;
             /* the filters change at once; another bandwidth, antennas, shape or offload start again, which the service does */
             const int wide = set.wide, combine = set.combine, shape = set.shape, cp_off = set.cp_offload;
             if (__atomic_load_n(&g_set_read, __ATOMIC_ACQUIRE)) {

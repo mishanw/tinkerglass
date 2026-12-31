@@ -9,6 +9,9 @@
 #ifndef ANALOG_PIGEON_STREAM_H
 #define ANALOG_PIGEON_STREAM_H
 #include <stdint.h>
+#if defined(__aarch64__) && defined(TG_PIGEON_PHASE_NEON)
+#include <arm_neon.h>
+#endif
 
 #define PIGEON_RATE   15360000u
 #define PIGEON_STAGE TG_PATH_PIGEON_STAGE
@@ -22,8 +25,27 @@ static inline int pigeon_nf(int mhz) {
 /* n steps to phases; `at` is the phase before the first. The last phase, for the next call. */
 static inline uint8_t pigeon_phase(uint8_t at, const int8_t *step, uint8_t *ph, unsigned n)
 {
+#if defined(__aarch64__) && defined(TG_PIGEON_PHASE_NEON)
+    const uint8x16_t zero = vdupq_n_u8(0);
+    uint8x16_t carry = vdupq_n_u8(at);
+    while (n >= 16) {
+        uint8x16_t x = vld1q_u8((const uint8_t *)step);
+        x = vaddq_u8(x, vextq_u8(zero, x, 15));
+        x = vaddq_u8(x, vextq_u8(zero, x, 14));
+        x = vaddq_u8(x, vextq_u8(zero, x, 12));
+        x = vaddq_u8(x, vextq_u8(zero, x, 8));
+        x = vaddq_u8(x, carry);
+        vst1q_u8(ph, x);
+        carry = vdupq_laneq_u8(x,15);
+        n -= 16; step += 16; ph += 16;
+    }
+    at = vgetq_lane_u8(carry,0);
+    for (unsigned i=0; i<n; i++) ph[i] = at = (uint8_t)(at + step[i]);
+    return at;
+#else
     for (unsigned i = 0; i < n; i++) ph[i] = at = (uint8_t)(at + (uint8_t)step[i]);
     return at;
+#endif
 }
 
 /* The stream carries no count of its samples, so what is missing can only be told by the clock: `samples` of them should have

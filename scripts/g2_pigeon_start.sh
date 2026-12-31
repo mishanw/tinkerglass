@@ -29,7 +29,6 @@ STD="${TG_STD:-ntsc}"
 HALVES=120
 STAGE_DIR="/data/local/tmp"
 ODJI_DEVICE_DIR="$STAGE_DIR/odji"
-OUT_IMGS="/tmp/pigeon_analog_imgs"
 MODE="start"
 SKIP_BRINGUP=0
 USE_7M68=0
@@ -102,14 +101,18 @@ fi
 echo "=== G2 Pigeon Analog Start ==="
 echo "freq=${FREQ_MHZ} MHz  std=${STD}  serial=${SERIAL}"
 
-# Verify tools are built
-for f in pigeon_rta7_hook.bin pigeon_iq_tx pigeon_adb pigeon_sdr_daemon; do
-    if [ ! -f "$SDR_DIR/$f" ]; then
-        echo "Building OpenDJI Pigeon tools..."
-        (cd "$SDR_DIR" && sh build.sh)
-        break
-    fi
-done
+# Refuse a persistent destination even when the receiver build itself is volatile.
+require_ram_target() {
+    local result
+    result=$(adb_sh "test \"\$(getprop ro.product.device)\" = e3t_zv900 &&
+        grep -q '^tmpfs $STAGE_DIR tmpfs ' /proc/mounts && echo ram-stage" | tr -d '\r')
+    [ "$result" = ram-stage ] || { echo "Standalone launcher needs a G2 RAM stage. Use g2_pigeon_stage.sh." >&2; exit 1; }
+}
+require_ram_target
+# The standalone launcher must use the same reviewed pair as the menu.
+SDR_DIR=$(bash "$SCRIPT_DIR/g2_pigeon_build.sh")
+OUT_IMGS="$SDR_DIR/images"
+[ -s "$SDR_DIR/pigeon_sdr_daemon" ] || exit 1
 
 # Verify die_probe
 DIE_USB_DIR="$SDR_DIR/die-usb"
@@ -135,6 +138,8 @@ if [ "$SKIP_BRINGUP" -eq 0 ]; then
         --freq "$FREQ_MHZ" \
         --out-dir "$OUT_IMGS"
 
+    python3 -I "$SCRIPT_DIR/g2_pigeon_pair.py" "$SDR_DIR" --cp "$OUT_IMGS/cp_analog_plain.img"
+    require_ram_target
     echo "[2/6] Pushing die_probe + volatile images to goggles..."
     $ADB -s "$SERIAL" push "$DIE_USB_DIR/die_probe" "$STAGE_DIR/die_probe" >/dev/null
     $ADB -s "$SERIAL" push "$OUT_IMGS/normal_adb_plain.img" "$STAGE_DIR/normal_volatile.img" >/dev/null
@@ -162,6 +167,7 @@ fi
 echo "    Pigeon online at $DEV"
 
 echo "[4/6] Deploying pigeon_adb + pigeon_sdr_daemon to goggles..."
+require_ram_target
 adb_sh "mkdir -p $ODJI_DEVICE_DIR"
 $ADB -s "$SERIAL" push "$SDR_DIR/pigeon_adb" "$STAGE_DIR/pigeon_adb" >/dev/null
 $ADB -s "$SERIAL" push "$SDR_DIR/pigeon_sdr_daemon" "$STAGE_DIR/pigeon_sdr_daemon" >/dev/null
@@ -201,7 +207,7 @@ adb_sh "$STAGE_DIR/pigeon_adb $DEV 'busybox base64 -d /tmp/tx.b64 > /tmp/pigeon_
 sleep 2
 
 echo ""
-echo "=== G2 Pigeon Analog LIVE ==="
+echo "=== G2 Pigeon launch requested, receiver identity and video unverified ==="
 echo "    freq=${FREQ_MHZ} MHz  std=${STD}"
 echo "    pigeon_sdr_daemon → SHM @ $ODJI_DEVICE_DIR"
 echo "    pigeon_iq_tx → USB bulk10 → FM phase stream"

@@ -114,6 +114,16 @@ static int load(void) {
 /* ---- the UI above us (core.display's lease, docs/mods.md) ---- */
 static char g_lease_path[256], g_ack_path[256];
 
+static int lease_ack(const char *path, int alpha) {
+    char actual[32], expected[32];
+    int n = snprintf(expected, sizeof expected, "alpha=%d\n", alpha);
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return 0;
+    ssize_t got = read(fd, actual, sizeof actual);
+    close(fd);
+    return n > 0 && n < (int)sizeof expected && got == n && memcmp(expected, actual, (size_t)n) == 0;
+}
+
 static int lease_take(void) {
     const char *root = getenv("TG_RUN_ROOT");
     if (!root || !*root) root = TG_PATH_RUN;
@@ -128,11 +138,13 @@ static int lease_take(void) {
         char line[64];
         memset(line, ' ', sizeof line);
         /* the joystick pushed up is ours while the UI shows nothing that takes the buttons: the quick bar (quickkey.c) */
-        int n = snprintf(line, sizeof line, "%d alpha=255 keys=%d", (int)getpid(), TG_KEY_UP_CODE);
+        const int alpha = 255;
+        int n = snprintf(line, sizeof line, "%d alpha=%d keys=%d", (int)getpid(), alpha, TG_KEY_UP_CODE);
+        if (n <= 0 || n >= (int)sizeof line) { close(fd); return -1; }
         line[n] = ' '; line[sizeof line - 1] = '\n';
-        if (ftruncate(fd, 0) < 0 || pwrite(fd, line, sizeof line, 0) < 0) { close(fd); return -1; }
+        if (ftruncate(fd, 0) < 0 || pwrite(fd, line, sizeof line, 0) != (ssize_t)sizeof line) { close(fd); return -1; }
         for (int i = 0; i < 50; i++) {
-            if (access(g_ack_path, F_OK) == 0) { S.lease = fd; quickkey_start(); return 0; }
+            if (lease_ack(g_ack_path, alpha)) { S.lease = fd; quickkey_start(); return 0; }
             usleep(20000);
         }
         unlink(g_lease_path); close(fd);
@@ -299,13 +311,26 @@ void screen_put_back(screen_buf_t *b) {
 
 int screen_push(screen_buf_t *sb) {
     buf_t *b = (buf_t *)sb;
-    H.mem_sync(PTR(b->fb, FRM_MEM), 1);
+    const int sync_result = H.mem_sync(PTR(b->fb, FRM_MEM), 1);
     pthread_mutex_lock(&S.mu);
-    b->state = QUEUED; b->seq = S.st.pushed++; S.last = b;
+    if (sync_result) {
+        S.st.sync_errors++;
+#if TG_RECEIVER_LAYOUT == 2
+        b->state = FREE;
+        pthread_mutex_unlock(&S.mu);
+        return -1;
+#endif
+    }
+    b->state = QUEUED; b->seq = S.st.pushed++;
     pthread_mutex_unlock(&S.mu);
     int r = H.push_frame(S.disp, S.plane, b->fb);
+    pthread_mutex_lock(&S.mu);
+    if (r) S.st.errors++;
+    else { S.st.accepted++; S.last = b; }
+    const unsigned errors = S.st.errors;
+    pthread_mutex_unlock(&S.mu);
     if (r) {
-        if (S.st.errors++ < 5) fprintf(stderr, "screen: push: %d\n", r);
+        if (errors <= 5) fprintf(stderr, "screen: push: %d\n", r);
         screen_put_back(sb);
     }
     return r ? -1 : 0;

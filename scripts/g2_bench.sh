@@ -163,7 +163,7 @@ verify_stage() {
     require_g2 || return 1
     device_adb shell "cd '$stage' && [ \"\$(pwd -P)\" = '$stage' ] || exit 1
         grep -q '^tmpfs $stage tmpfs ' /proc/mounts || exit 1
-        for f in normal_volatile.img cp_volatile.img info_volatile.img die_probe pigeon_adb pigeon_iq_tx pigeon_ondevice.sh; do
+        for f in normal_volatile.img cp_volatile.img info_volatile.img die_probe pigeon_adb pigeon_iq_tx pigeon_ondevice.sh receiver.sha256; do
             [ -f \"\$f\" ] && [ -s \"\$f\" ] && [ ! -L \"\$f\" ] || exit 1
         done
         [ -x die_probe ] && [ -x pigeon_adb ] && [ -x pigeon_iq_tx ] && [ -x pigeon_ondevice.sh ] &&

@@ -6,7 +6,8 @@
 # Usage:
 #   ./scripts/g2_pigeon_stage.sh --vendor-dir ~/Developer/g2-firmware-archive/pull/vendor/modem_firmware/pigeon/pigeon
 #   ./scripts/g2_pigeon_stage.sh --freq 5658 --serial 987654321ABCDEF --vendor-dir ...
-#   ./scripts/g2_pigeon_stage.sh --verify   # check staging without rebuilding
+#   ./scripts/g2_pigeon_stage.sh --verify          # compare RAM files with the last local receipt
+#   ./scripts/g2_pigeon_stage.sh --verify-running  # also check the live sender and boot record
 #
 # Safety: never touches /system /vendor bootloader OTP efuse RPMB. Only writes
 # to /data/tinkerglass/pigeon/ (tmpfs).
@@ -17,14 +18,13 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PRODUCT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 ODJI_DIR="$PRODUCT_DIR/../sources/repos/opendji"
-SDR_DIR="$ODJI_DIR/sdr"
+BENCH="$PRODUCT_DIR/out/g2-bench"
 PIGEON_TOOLS="$ODJI_DIR/tools/pigeon"
-DIE_USB_DIR="$SDR_DIR/die-usb"
 OGS_DIR="$PRODUCT_DIR/../sources/repos/dji-firmware-tools"
 ADB="${ADB:-adb}"
 SERIAL="${TG_SERIAL:-}"
 FREQ_MHZ="${TG_FREQ:-5658}"
-OUT_IMGS="/tmp/pigeon_analog_imgs"
+RECEIPT="$BENCH/last-stage.sha256"
 STAGE_DEVICE="/data/tinkerglass/pigeon"
 VENDOR_DIR=""
 MODE="stage"
@@ -41,11 +41,12 @@ adb_sh() { adb_cmd shell "$@"; }
 while [ $# -gt 0 ]; do
     case "$1" in
         --verify)      MODE="verify"; shift ;;
+        --verify-running) MODE="running"; shift ;;
         --freq)        FREQ_MHZ="$2"; shift 2 ;;
         --serial)      SERIAL="$2"; shift 2 ;;
         --vendor-dir)  VENDOR_DIR="$2"; shift 2 ;;
         --lock-5g8)    LOCK_5G8="--lock-5g8-search"; shift ;;
-        *) echo "Usage: $0 --vendor-dir <path> [--freq MHz] [--serial SERIAL] [--lock-5g8] [--verify]" >&2; exit 1 ;;
+        *) echo "Usage: $0 --vendor-dir <path> [--freq MHz] [--serial SERIAL] [--lock-5g8] [--verify|--verify-running]" >&2; exit 1 ;;
     esac
 done
 
@@ -75,7 +76,7 @@ check_stage() {
             esac
         done < /proc/mounts
         [ \"\$count\" = 1 ] || exit 1
-        for f in normal_volatile.img cp_volatile.img info_volatile.img die_probe pigeon_adb pigeon_iq_tx pigeon_ondevice.sh; do
+        for f in normal_volatile.img cp_volatile.img info_volatile.img die_probe pigeon_adb pigeon_iq_tx pigeon_ondevice.sh receiver.sha256; do
             [ ! -L \"\$f\" ] || exit 1
             if [ '$mode' = complete ] || [ -e \"\$f\" ]; then
                 [ -f \"\$f\" ] && [ -s \"\$f\" ] || exit 1
@@ -92,9 +93,27 @@ check_stage_or_stop() {
     fi
 }
 
-if [ "$MODE" = "verify" ]; then
+verify_files() {
+    local expected actual
     check_stage_or_stop complete
-    echo "7 nonempty regular files on tmpfs. Contents and running firmware unverified."
+    [ -s "$1" ] || { echo "Missing Mac staging receipt: $1" >&2; exit 1; }
+    expected=$(cat "$1")
+    actual=$(adb_sh "cd '$STAGE_DEVICE' && busybox sha256sum pigeon_iq_tx cp_volatile.img receiver.sha256 pigeon_ondevice.sh normal_volatile.img info_volatile.img die_probe pigeon_adb" | tr -d '\r')
+    if [ "$actual" != "$expected" ]; then
+        echo "Stage differs from the local build or SHA-256 unavailable. Running identity unknown." >&2
+        exit 1
+    fi
+    echo "Eight RAM files match the local build. Active Pigeon firmware unverified."
+}
+
+if [ "$MODE" != "stage" ]; then
+    verify_files "$RECEIPT"
+    if [ "$MODE" = running ]; then
+        require_g2
+        reply=$(adb_sh "/system/bin/sh '$STAGE_DEVICE/pigeon_ondevice.sh' --verify-running" | tr -d '\r')
+        printf '%s\n' "$reply"
+        [[ "${reply##*$'\n'}" = PIGEON_SENDER_MATCH ]] || exit 1
+    fi
     exit 0
 fi
 check_stage_or_stop existing
@@ -112,8 +131,9 @@ for f in normal.img cp.img info.img; do
 done
 
 # Always rebuild die-side tools to prevent stale binaries after branch changes
-echo "Building OpenDJI Pigeon tools (clean)..."
-(cd "$SDR_DIR" && sh build.sh)
+SDR_DIR=$(bash "$SCRIPT_DIR/g2_pigeon_build.sh")
+DIE_USB_DIR="$SDR_DIR/die-usb"
+OUT_IMGS="$SDR_DIR/images"
 [ -f "$DIE_USB_DIR/die_probe" ] || { echo "ERROR: die_probe not built" >&2; exit 1; }
 
 echo "=== G2 Pigeon Staging ==="
@@ -134,6 +154,22 @@ for f in normal_adb_plain.img cp_analog_plain.img info_plain.img; do
     [ -f "$OUT_IMGS/$f" ] || { echo "ERROR: $OUT_IMGS/$f not produced" >&2; exit 1; }
 done
 echo "  Built: $(ls -lh "$OUT_IMGS"/*.img | awk '{print $NF, $5}' | tr '\n' ' ')"
+
+python3 -I "$SCRIPT_DIR/g2_pigeon_pair.py" "$SDR_DIR" --cp "$OUT_IMGS/cp_analog_plain.img" --receipt > "$OUT_IMGS/receiver.sha256"
+# Keep an independent copy on the Mac. Compare against device reads, never a receipt read back from the device.
+{
+    cat "$OUT_IMGS/receiver.sha256"
+    for entry in "$OUT_IMGS/receiver.sha256" "$SCRIPT_DIR/g2_pigeon_ondevice.sh" "$OUT_IMGS/normal_adb_plain.img" "$OUT_IMGS/info_plain.img" "$DIE_USB_DIR/die_probe" "$SDR_DIR/pigeon_adb"; do
+        name=${entry##*/}
+        case "$name" in
+            g2_pigeon_ondevice.sh) name=pigeon_ondevice.sh ;;
+            normal_adb_plain.img) name=normal_volatile.img ;;
+            info_plain.img) name=info_volatile.img ;;
+        esac
+        hash=$(shasum -a 256 "$entry")
+        printf '%s  %s\n' "${hash%% *}" "$name"
+    done
+} > "$OUT_IMGS/stage.sha256"
 
 # Step 2: Verify target is G2
 echo "[2/4] Connecting to Goggles 2..."
@@ -156,10 +192,13 @@ adb_cmd push "$SDR_DIR/pigeon_iq_tx"   "$STAGE_DEVICE/pigeon_iq_tx" >/dev/null
 # Push on-device bringup script
 adb_cmd push "$SCRIPT_DIR/g2_pigeon_ondevice.sh" "$STAGE_DEVICE/pigeon_ondevice.sh" >/dev/null
 
+adb_cmd push "$OUT_IMGS/receiver.sha256" "$STAGE_DEVICE/receiver.sha256" >/dev/null
+
 # Set permissions
 adb_sh "chmod 755 '$STAGE_DEVICE/die_probe' '$STAGE_DEVICE/pigeon_adb' '$STAGE_DEVICE/pigeon_iq_tx' '$STAGE_DEVICE/pigeon_ondevice.sh'"
 
 # Step 4: Verify
 echo "[4/4] Verifying staged artifacts..."
-check_stage_or_stop complete
-echo "7 nonempty regular files on tmpfs. Contents and running firmware unverified."
+verify_files "$OUT_IMGS/stage.sha256"
+cp "$OUT_IMGS/stage.sha256" "$OUT_IMGS/verified.sha256"
+mv "$OUT_IMGS/verified.sha256" "$RECEIPT"
