@@ -216,7 +216,7 @@ test("Goggles 2 (zv900) is a known data-only platform with only its verified bui
   assert.equal(fw.platform, "zv900");
   assert.equal(fw.version, "01.12.0000");
   assert.equal(fw.status, "supported");
-  assert.equal(fw.latest, "01.12.0000");
+  assert.equal(fw.latest, "01.15.0000");
   assert.equal(fw.build, "10.00.81.84");
   assert.equal(fw.installLayout, "data");
   assert.equal(fw.platformSupported, true);
