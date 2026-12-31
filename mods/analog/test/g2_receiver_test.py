@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     s = root / "scripts"
     s.mkdir()
-    for name in ("g2_pigeon_stage.sh", "g2_pigeon_ondevice.sh"):
+    for name in ("g2_pigeon_stage.sh", "g2_pigeon_ondevice.sh", "g2_pigeon_stock.sh"):
         shutil.copyfile(SOURCE/name, s/name)
     build = root / "out/g2-bench/fixture"
     (build/"die-usb").mkdir(parents=True)
@@ -64,6 +64,11 @@ cp "$FIXTURE/info.img" "$d/info_plain.img"
 case "$1" in
   push) cp "$2" "./${3##*/}" ;;
   shell) case "$2" in
+    *ro.build.version.incremental*)
+        cd "$FIXTURE"
+        echo "${STOCK_BUILD:-39158}"
+        shasum -a 256 normal.img cp.img info.img
+        if [ -n "${EXTRA:-}" ]; then echo extra; fi ;;
     *getprop*) echo "${MODEL:-e3t_zv900}" ;;
     *stage-checked*) echo "${STAGE_RESULT:-stage-checked}" ;;
     *sha256sum*) shasum -a 256 ${2##*sha256sum } ;;
@@ -78,8 +83,16 @@ esac
     cmd = ("bash", str(s/"g2_pigeon_stage.sh"))
     run(*cmd, "--vendor-dir", tmp, MODEL="e3t_zv902", ok=False, **env)
     run(*cmd, "--vendor-dir", tmp, STAGE_RESULT="missing", ok=False, **env)
+    run(*cmd, "--vendor-dir", tmp, EXTRA="1", ok=False, **env)
+    wrong = root / "mixed"
+    wrong.mkdir()
+    for name in ("normal.img", "cp.img", "info.img"):
+        shutil.copyfile(root / name, wrong / name)
+    (wrong / "cp.img").write_bytes(b"mismatched")
+    run(*cmd, "--vendor-dir", str(wrong), ok=False, **env)
     assert not list(stage.iterdir())
     run(*cmd, "--vendor-dir", tmp, **env)
+    run(*cmd, "--verify", STOCK_BUILD="6165", ok=False, **env)
     run(*cmd, "--verify", **env)
     run(*cmd, "--verify-running", ok=False, **env)
     run(*cmd, "--verify-running", REPLY="PIGEON_SENDER_MATCH", **env)

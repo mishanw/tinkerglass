@@ -17,11 +17,12 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PRODUCT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+source "$SCRIPT_DIR/g2_pigeon_stock.sh"
 ODJI_DIR="$PRODUCT_DIR/../sources/repos/opendji"
 SDR_DIR="$ODJI_DIR/sdr"
 PIGEON_TOOLS="$ODJI_DIR/tools/pigeon"
 OGS_DIR="$PRODUCT_DIR/../sources/repos/dji-firmware-tools"
-FW_BACKUP="$HOME/Developer/g2-firmware-archive/pull/vendor/modem_firmware/pigeon/pigeon"
+FW_BACKUP="${TG_PIGEON_VENDOR_DIR:-$HOME/Developer/g2-firmware-archive/pull/vendor/modem_firmware/pigeon/pigeon}"
 ADB="${ADB:-adb}"
 SERIAL="${TG_SERIAL:?Set TG_SERIAL to the goggles serial}"
 FREQ_MHZ="${TG_FREQ:-5658}"
@@ -122,6 +123,7 @@ DIE_USB_DIR="$SDR_DIR/die-usb"
 }
 
 if [ "$SKIP_BRINGUP" -eq 0 ]; then
+    stock=$(g2_check_stock "$FW_BACKUP") || exit 1
     # Verify stock firmware backup exists locally
     [ -f "$FW_BACKUP/normal.img" ] || {
         echo "ERROR: Stock Pigeon firmware not at $FW_BACKUP/. Pull from /vendor/modem_firmware/pigeon/ first." >&2
@@ -140,6 +142,7 @@ if [ "$SKIP_BRINGUP" -eq 0 ]; then
 
     python3 -I "$SCRIPT_DIR/g2_pigeon_pair.py" "$SDR_DIR" --cp "$OUT_IMGS/cp_analog_plain.img"
     require_ram_target
+    g2_check_stock "$FW_BACKUP" "$stock" >/dev/null || exit 1
     echo "[2/6] Pushing die_probe + volatile images to goggles..."
     $ADB -s "$SERIAL" push "$DIE_USB_DIR/die_probe" "$STAGE_DIR/die_probe" >/dev/null
     $ADB -s "$SERIAL" push "$OUT_IMGS/normal_adb_plain.img" "$STAGE_DIR/normal_volatile.img" >/dev/null

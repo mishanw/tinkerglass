@@ -17,6 +17,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PRODUCT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+source "$SCRIPT_DIR/g2_pigeon_stock.sh"
 ODJI_DIR="$PRODUCT_DIR/../sources/repos/opendji"
 BENCH="$PRODUCT_DIR/out/g2-bench"
 PIGEON_TOOLS="$ODJI_DIR/tools/pigeon"
@@ -26,7 +27,7 @@ SERIAL="${TG_SERIAL:-}"
 FREQ_MHZ="${TG_FREQ:-5658}"
 RECEIPT="$BENCH/last-stage.sha256"
 STAGE_DEVICE="/data/tinkerglass/pigeon"
-VENDOR_DIR=""
+VENDOR_DIR="${TG_PIGEON_VENDOR_DIR:-}"
 MODE="stage"
 LOCK_5G8=""
 
@@ -107,6 +108,11 @@ verify_files() {
 }
 
 if [ "$MODE" != "stage" ]; then
+    stock=$(g2_stock_identity) || { echo "Unable to verify current stock set." >&2; exit 1; }
+    if [ ! -s "$RECEIPT.stock" ] || [ "$stock" != "$(cat "$RECEIPT.stock")" ]; then
+        echo "No matching stock build receipt. Restage with verified inputs." >&2
+        exit 1
+    fi
     verify_files "$RECEIPT"
     if [ "$MODE" = running ]; then
         require_g2
@@ -123,12 +129,7 @@ if [ -z "$VENDOR_DIR" ]; then
     echo "ERROR: --vendor-dir is required (path to stock pigeon firmware: normal.img, cp.img, info.img)" >&2
     exit 1
 fi
-for f in normal.img cp.img info.img; do
-    if [ ! -f "$VENDOR_DIR/$f" ]; then
-        echo "ERROR: $VENDOR_DIR/$f not found. Pull from /vendor/modem_firmware/pigeon/ first." >&2
-        exit 1
-    fi
-done
+stock=$(g2_check_stock "$VENDOR_DIR") || exit 1
 
 # Always rebuild die-side tools to prevent stale binaries after branch changes
 SDR_DIR=$(bash "$SCRIPT_DIR/g2_pigeon_build.sh")
@@ -179,6 +180,8 @@ require_g2
 echo "[3/4] Rechecking the RAM filesystem..."
 check_stage_or_stop existing
 
+g2_check_stock "$VENDOR_DIR" "$stock" >/dev/null || exit 1
+
 # Push volatile images (renamed to match pigeon_ondevice.sh expectations)
 adb_cmd push "$OUT_IMGS/normal_adb_plain.img" "$STAGE_DEVICE/normal_volatile.img" >/dev/null
 adb_cmd push "$OUT_IMGS/cp_analog_plain.img"  "$STAGE_DEVICE/cp_volatile.img" >/dev/null
@@ -201,4 +204,6 @@ adb_sh "chmod 755 '$STAGE_DEVICE/die_probe' '$STAGE_DEVICE/pigeon_adb' '$STAGE_D
 echo "[4/4] Verifying staged artifacts..."
 verify_files "$OUT_IMGS/stage.sha256"
 cp "$OUT_IMGS/stage.sha256" "$OUT_IMGS/verified.sha256"
+printf '%s\n' "$stock" >"$OUT_IMGS/stock.sha256"
 mv "$OUT_IMGS/verified.sha256" "$RECEIPT"
+mv "$OUT_IMGS/stock.sha256" "$RECEIPT.stock"

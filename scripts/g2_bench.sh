@@ -172,7 +172,7 @@ verify_stage() {
 
 require_g2
 if bash "$stage_helper" --freq "${TG_FREQ:-5658}" --serial "$serial" \
-    --vendor-dir "$HOME/Developer/g2-firmware-archive/pull/vendor/modem_firmware/pigeon/pigeon"; then
+    --vendor-dir "${TG_PIGEON_VENDOR_DIR:-$HOME/Developer/g2-firmware-archive/pull/vendor/modem_firmware/pigeon/pigeon}"; then
     if ! verify_stage; then
         echo "Radio: UNVERIFIED (G2 transport, tmpfs or artifact check failed)" >&2
         exit 1
