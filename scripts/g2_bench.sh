@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 export TG_PLATFORM=zv900
 serial=${TG_SERIAL:-${ANDROID_SERIAL:-}}
 check_only=0
-stage_pigeon=0
+stage_pigeon=1
 skip_pigeon=0
 
 while [ "$#" -gt 0 ]; do
