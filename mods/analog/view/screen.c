@@ -128,7 +128,12 @@ static int lease_take(void) {
         char line[64];
         memset(line, ' ', sizeof line);
         /* the joystick pushed up is ours while the UI shows nothing that takes the buttons: the quick bar (quickkey.c) */
+#if TG_RECEIVER_LAYOUT == 2
+        /* G2 Pigeon: the viewer renders on its own plane4, so the DJI GUI must be fully hidden */
+        int n = snprintf(line, sizeof line, "%d alpha=0 keys=%d", (int)getpid(), TG_KEY_UP_CODE);
+#else
         int n = snprintf(line, sizeof line, "%d alpha=255 keys=%d", (int)getpid(), TG_KEY_UP_CODE);
+#endif
         line[n] = ' '; line[sizeof line - 1] = '\n';
         if (ftruncate(fd, 0) < 0 || pwrite(fd, line, sizeof line, 0) < 0) { close(fd); return -1; }
         for (int i = 0; i < 50; i++) {
