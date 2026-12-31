@@ -88,20 +88,30 @@ static long sysfs_num(const char *dev, const char *file, int base) {
     return strtol(b, NULL, base);
 }
 
+static void unbind_iface(const char *dev, unsigned iface) {
+    char ifname[64], unbind[128];
+    snprintf(ifname, sizeof ifname, "%s:1.%u", dev, iface);
+    snprintf(unbind, sizeof unbind, TG_PATH_USB_SYSFS "/%s/driver/unbind", ifname);
+    int fd = open(unbind, O_WRONLY | O_CLOEXEC);
+    if (fd >= 0) { write(fd, ifname, strlen(ifname)); close(fd); }
+}
+
 /* The die, its interface 10 ours. The descriptor, or -1 and why not */
 static int attach(const char **why) {
     *why = "the Pigeon die is not on USB";
     DIR *dir = opendir(TG_PATH_USB_SYSFS);
     if (!dir) return -1;
-    char path[64] = "";
+    char path[64] = "", devname[64] = "";
     for (struct dirent *e; !path[0] && (e = readdir(dir));) {
         if (e->d_name[0] == '.' || strchr(e->d_name, ':')) continue;
         if (sysfs_num(e->d_name, "idVendor", 16) != VID || sysfs_num(e->d_name, "idProduct", 16) != PID) continue;
+        snprintf(devname, sizeof devname, "%s", e->d_name);
         snprintf(path, sizeof path, TG_PATH_USB_NODES "/%03ld/%03ld", sysfs_num(e->d_name, "busnum", 10),
                  sysfs_num(e->d_name, "devnum", 10));
     }
     closedir(dir);
     if (!path[0]) return -1;
+    unbind_iface(devname, IFACE);
     const int fd = open(path, O_RDWR | O_CLOEXEC);
     unsigned iface = IFACE;
     if (fd >= 0 && ioctl(fd, USBDEVFS_CLAIMINTERFACE, &iface) == 0) return fd;
