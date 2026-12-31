@@ -239,7 +239,7 @@ int service(const char *dir, const char *self, const char *hook, volatile int *s
                 if ((unfit = radio_load(hook, stop) < 0)) {
                     if (*stop) break;
 #if TG_RECEIVER_LAYOUT == 2
-                    say("radio load failed — Pigeon firmware not staged");
+                    say("Pigeon startup failed, check receiver verification and sample delivery");
 #else
                     say("radio load failed");
 #endif

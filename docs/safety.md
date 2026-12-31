@@ -171,6 +171,14 @@ few more units with `01.00.0900`.
 the normal ADB control link. This is **validated on hardware** from stock goggles on `01.00.1500`
 (2026-12-28, one unit, `tg` and the web app; 2026-12-29, another run with `tg` after the review changes).
 
+The G2 analog receiver identity checks and `analog_view display-test` have only been
+tested with host fixtures. The Mac compares staged files with its own SHA-256 receipt.
+The running check additionally matches the sender executable and a full-launch record.
+That record identifies the CP input only. It cannot measure the code running on the CP.
+BusyBox SHA-256 support on both devices remains to be checked. A successful display test
+indicates submissions and buffer returns. Check the moving white bar on the physical
+display before reporting visibility. Live reception needs a separate video test.
+
 On Goggles 2 (`zv900`), the ported build `v0.5.0-dev-8254eb92-1c9f1e93` was validated on a bench G2
 (`e3t_zv900`, `ro.dji.build.version` `10.00.81.84`, fw `01.12.0000`) on 2026-12-21: data-only
 install and in-place session switch, `tg reboot` through the saved command (started in

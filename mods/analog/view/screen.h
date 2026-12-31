@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 typedef struct screen_buf { uint8_t *y, *uv; int stride; } screen_buf_t;
-typedef struct { uint32_t pushed, shown, dropped, errors; } screen_stats_t;
+typedef struct { uint32_t pushed, shown, dropped, errors, sync_errors, accepted; } screen_stats_t;
 
 /* Centred on the panel; also makes the UI see-through. While the screen is taken it waits as long as wait() is not 0 */
 int  screen_open(int w, int h, int (*wait)(void));

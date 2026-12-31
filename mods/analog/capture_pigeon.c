@@ -17,6 +17,7 @@
 #if TG_RECEIVER_LAYOUT == 2
 #include "view/load.h"
 #include "pigeon/transport.h"
+#define TG_PIGEON_PHASE_NEON 1
 #include "view/pigeon_stream.h"
 #include "view/pigeon_repeat.h"
 #include "tg_contract.h"
@@ -216,76 +217,6 @@ static int is_path_tmpfs(const char *path) {
     return yes;
 }
 
-/* Mount tmpfs at `path`, preserving any files underneath.
- * Returns 0 on success with verified tmpfs mount + verified file copy. */
-static int mount_tmpfs_at(const char *path, const char *hold, size_t size_mb) {
-    char cmd[1024];
-
-    /* 1. Clear any stale holding dir, then save existing files */
-    snprintf(cmd, sizeof cmd,
-        "rm -rf '%s' && mkdir -p '%s' && cp -a '%s'/. '%s'/ 2>/dev/null; true",
-        hold, hold, path, hold);
-    system(cmd);
-
-    /* 2. Mount tmpfs */
-    snprintf(cmd, sizeof cmd,
-        "mount -t tmpfs -o size=%zum,mode=755 tmpfs '%s'",
-        size_mb, path);
-    int rc = system(cmd);
-    if (!WIFEXITED(rc) || WEXITSTATUS(rc) != 0) {
-        fprintf(stderr, "radio: mount -t tmpfs at %s failed\n", path); fflush(stderr);
-        return -1;
-    }
-
-    /* 3. Verify mount actually landed */
-    if (!is_path_tmpfs(path)) {
-        fprintf(stderr, "radio: tmpfs not visible at %s after mount\n", path); fflush(stderr);
-        return -1;
-    }
-
-    /* 4. Copy files back and verify the critical ones */
-    snprintf(cmd, sizeof cmd,
-        "cp -a '%s'/. '%s'/ 2>/dev/null && "
-        "chmod 755 '%s'/*.sh '%s'/brload '%s'/pigeon_iq_tx '%s'/die_probe 2>/dev/null; true",
-        hold, path, path, path, path, path);
-    system(cmd);
-
-    /* 5. Clean up holding dir */
-    snprintf(cmd, sizeof cmd, "rm -rf '%s'", hold);
-    system(cmd);
-
-    fprintf(stderr, "radio: tmpfs mounted at %s (%zum)\n", path, size_mb); fflush(stderr);
-    return 0;
-}
-
-static int pigeon_ensure_tmpfs(void) {
-    /* Pigeon staging: the script requires tmpfs for volatile safety */
-    if (!is_path_tmpfs(PIGEON_STAGE)) {
-        if (access(PIGEON_STAGE "/normal_volatile.img", F_OK) != 0) {
-            fprintf(stderr, "radio: no staged firmware at %s — run g2_pigeon_stage.sh from Mac first\n", PIGEON_STAGE); fflush(stderr);
-            return -1;
-        }
-        if (mount_tmpfs_at(PIGEON_STAGE, TG_PATH_DATA_ROOT "/pigeon_hold", 40) != 0)
-            return -1;
-        if (access(PIGEON_STAGE "/normal_volatile.img", F_OK) != 0) {
-            fprintf(stderr, "radio: staged files lost after tmpfs mount\n"); fflush(stderr);
-            return -1;
-        }
-    }
-
-    /* Video buffer: screen.c checks TMPFS_MAGIC via fstatfs (0x01021994) */
-    if (!is_path_tmpfs(TG_PATH_RAM_TMP)) {
-        system("mkdir -p " TG_PATH_RAM_TMP);
-        if (mount_tmpfs_at(TG_PATH_RAM_TMP, TG_PATH_DATA_ROOT "/ramtmp_hold", 16) != 0) {
-            fprintf(stderr, "radio: video tmpfs at %s failed — video will not work\n", TG_PATH_RAM_TMP);
-            fflush(stderr);
-            return -1;
-        }
-    }
-
-    return 0;
-}
-
 /* ---- load.h: the die, started on-device if staged ---- */
 static int pigeon_on_usb(void) {
     DIR *dir = opendir(TG_PATH_USB_SYSFS);
@@ -299,7 +230,14 @@ static int pigeon_on_usb(void) {
     return found;
 }
 
-static int run_pigeon(int restore, int nf) {
+enum pigeon_action { START_RECEIVER, VERIFY_RECEIVER, TUNE_RECEIVER, RESTORE_STOCK };
+static int run_pigeon(enum pigeon_action action, int nf) {
+    static const char *const args[] = { NULL, "--verify-running", "--tune", "--restore" };
+    static const char *const names[] = { "starting Pigeon", "verifying sender", "requesting Pigeon NF", "returning to DJI" };
+    if (!is_path_tmpfs(PIGEON_STAGE)) {
+        fprintf(stderr, "radio: missing dedicated Pigeon RAM stage\n");
+        return -1;
+    }
     const char *script = PIGEON_STAGE "/pigeon_ondevice.sh";
     char code[16];
     snprintf(code, sizeof code, "%d", nf);
@@ -307,20 +245,19 @@ static int run_pigeon(int restore, int nf) {
         fprintf(stderr, "radio: bringup script not found: %s\n", script);
         return -1;
     }
-    const char *op = restore ? "returning to DJI" : nf ? "requesting Pigeon NF" : "starting Pigeon";
+    if (action != RESTORE_STOCK && access(PIGEON_STAGE "/receiver.sha256", R_OK) != 0) {
+        fprintf(stderr, "radio: receiver receipt missing, restage the verified build\n");
+        return -1;
+    }
+    const char *op = names[action];
     fprintf(stderr, "radio: %s via %s\n", op, script); fflush(stderr);
     int rc = -1;
     pid_t pid = fork();
     if (pid == 0) {
         /* child: clear LD_PRELOAD so the shell and its children run clean */
         unsetenv("LD_PRELOAD");
-        /* Verify staging: prefer tmpfs, fall back to file-existence check
-         * when mount(2) is blocked (stock SELinux). */
-        execl("/system/bin/sh", "sh", "-c",
-              "grep -q '^tmpfs " PIGEON_STAGE " tmpfs ' /proc/mounts 2>/dev/null || "
-              "[ -f " PIGEON_STAGE "/normal_volatile.img ] || exit 11; "
-              "exec /system/bin/sh \"$@\"", "sh", script,
-              restore ? "--restore" : nf ? "--tune" : (char *)NULL, nf ? code : (char *)NULL, (char *)NULL);
+        const char *mode = args[action];
+        execl("/system/bin/sh", "sh", script, mode, nf > 0 ? code : (char *)NULL, (char *)NULL);
         _exit(127);
     } else if (pid > 0) {
         int st = 0;
@@ -330,13 +267,6 @@ static int run_pigeon(int restore, int nf) {
     if (rc == 11 || rc == 12) fprintf(stderr, "radio: G2 RAM staging missing or outdated\n");
     else if (rc != 0) fprintf(stderr, "radio: %s returned %d\n", op, rc);
     return rc;
-}
-
-static void mark_nf_ready(void) {
-    const char *path = PIGEON_STAGE "/pigeon_nf.ready";
-    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd >= 0) { write(fd, "1\n", 2); close(fd); fprintf(stderr, "radio: pigeon_nf.ready created — runtime tune enabled\n"); }
-    else fprintf(stderr, "radio: pigeon_nf.ready write failed: %s\n", strerror(errno));
 }
 
 int radio_load(const char *hook, const volatile int *stop) {
@@ -349,37 +279,35 @@ int radio_load(const char *hook, const volatile int *stop) {
     fflush(stderr);
     for (int i = 0; analog && i < 5 && !(stop && *stop); i++) {
         if (sends(200)) {
-            fprintf(stderr, "radio: Pigeon die already streaming\n"); fflush(stderr);
-            mark_nf_ready();
+            if (run_pigeon(VERIFY_RECEIVER, 0) != 0) {
+                fprintf(stderr, "radio: refusing unidentified Pigeon stream\n");
+                return -1;
+            }
+            fprintf(stderr, "radio: existing stream verified\n");
             return 0;
         }
         if (present) fprintf(stderr, "radio: die on USB but not streaming (attempt %d/5)\n", i + 1);
         usleep(200000);
     }
     if (stop && *stop) return -1;
-    if (pigeon_ensure_tmpfs() != 0) return -1;
-    const int rc = run_pigeon(0, 0);
+    const int rc = run_pigeon(START_RECEIVER, 0);
     if (rc == 0) {
         for (int i = 0; i < 30 && !(stop && *stop); i++) {
             if (sends(200)) {
                 fprintf(stderr, "radio: Pigeon die is streaming\n"); fflush(stderr);
-                mark_nf_ready();
                 return 0;
             }
             if (i % 5 == 4) fprintf(stderr, "radio: waiting for samples (%d/30)...\n", i + 1);
             usleep(500000);
         }
-        /* Bringup succeeded (die alive, pigeon_iq_tx running) but no RF
-         * signal yet — still return success so the service stays up and
-         * the viewer shows "no signal" rather than giving up entirely. */
-        fprintf(stderr, "radio: bringup ok, no signal yet — service stays alive\n"); fflush(stderr);
-        mark_nf_ready();
-        return 0;
+        /* An untuned or quiet receiver still produces samples. */
+        fprintf(stderr, "radio: sender started but no USB samples arrived\n");
+        return -1;
     }
     fprintf(stderr, "radio: bringup failed (rc=%d).\n", rc); fflush(stderr);
     return -1;
 }
-int radio_stock(int wait) { (void)wait; return run_pigeon(1, 0) == 0 ? 0 : -1; }
+int radio_stock(int wait) { (void)wait; return run_pigeon(RESTORE_STOCK, 0) == 0 ? 0 : -1; }
 
 /* ---- radio.h ---- */
 int radio_hooked(void) { return sends(200); }
@@ -393,7 +321,7 @@ int radio_tune(int mhz) {
         fprintf(stderr, "radio: request %d MHz (NF %d), awaiting video sync\n", mhz, nf); fflush(stderr);
         unsigned iface = IFACE;
         if (R.fd >= 0) { ioctl(R.fd, USBDEVFS_RELEASEINTERFACE, &iface); close(R.fd); R.fd = -1; }
-        const int rc = run_pigeon(0, nf);
+        const int rc = run_pigeon(TUNE_RECEIVER, nf);
         if (rc != 0) return -1;
         const char *why;
         R.fd = attach(&why);

@@ -1,0 +1,21 @@
+// Standalone mock HAL and staging checks. No connected hardware or receiver images needed.
+import { test } from "node:test";
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
+import { rmSync } from "node:fs";
+import { tmpDir } from "../../../host/leftovers.ts";
+
+test("G2 queue, display pattern, acquisition and phase conversion", { skip: process.arch !== "arm64" || process.platform === "win32" }, () => {
+  const dir = tmpDir("tg-g2-frame-");
+  try {
+    const bin = join(dir, "g2_display_test");
+    execFileSync("cc", ["-std=gnu11", "-O2", "-Idevice/sdk", "mods/analog/test/g2_display_test.c", "-o", bin, "-lm", "-lpthread", "-ldl"]);
+    execFileSync(bin);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("G2 rejects wrong receiver images, processes and stage receipts", { skip: process.platform === "win32" }, () => {
+  execFileSync("python3", ["-I", "mods/analog/test/g2_receiver_test.py"]);
+});

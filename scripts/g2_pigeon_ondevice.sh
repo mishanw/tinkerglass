@@ -69,7 +69,7 @@ if [ "${1:-}" = "--restore" ]; then
     log "Stock radio did not return within 25 seconds"
     exit 10
 fi
-case "${1:-}" in ""|--sender-only|--tune) ;; *) exit 2 ;; esac
+case "${1:-}" in ""|--sender-only|--tune|--verify-running) ;; *) exit 2 ;; esac
 
 grep -q "^tmpfs $STAGE tmpfs " /proc/mounts || { log "RAM stage missing"; exit 11; }
 
@@ -77,6 +77,38 @@ grep -q "^tmpfs $STAGE tmpfs " /proc/mounts || { log "RAM stage missing"; exit 1
 # the request to Pigeon. The host's own adb sees the die as "pigeon" (transport_id 1)
 # after a successful boot. pigeon_adb (raw USB) is unreliable; use standard adb.
 die() { /system/bin/adb -s pigeon shell "$1"; }
+# Compare the executable the kernel has mapped, even if the name on disk changed.
+check_sender() {
+    wanted=$(busybox sha256sum "$PIGEON_IQ" | cut -d ' ' -f1)
+    [ "${#wanted}" = 64 ] || return 1
+    # The Pigeon shell resolves the PID and the executable.
+    # shellcheck disable=SC2016
+    running=$(die '
+        p=$(cat /tmp/iq.pid) || exit 1
+        case "$p" in ""|*[!0-9]*) exit 1 ;; esac
+        exe=/proc/$p/exe
+        [ "$(busybox readlink "$exe")" = /tmp/pigeon_iq_tx ] || exit 1
+        hash=$(busybox sha256sum "$exe") || exit 1
+        [ "$(cat /tmp/iq.pid)" = "$p" ] && [ "$(busybox readlink "$exe")" = /tmp/pigeon_iq_tx ] &&
+            echo "sender=${hash%% *}"
+    ' | tr -d '\r')
+    [ "$running" = "sender=$wanted" ]
+}
+
+check_pair() {
+    [ -f "$STAGE/receiver.sha256" ] && [ ! -L "$STAGE/receiver.sha256" ] || return 1
+    sums=$(cd "$STAGE" && busybox sha256sum pigeon_iq_tx cp_volatile.img) || return 1
+    [ -n "$sums" ] && [ "$sums" = "$(cat "$STAGE/receiver.sha256")" ]
+}
+
+if [ "${1:-}" = "--verify-running" ]; then
+    if ! check_pair || ! check_sender; then log "Sender or receiver receipt mismatch"; exit 12; fi
+    [ "$sums" = "$(cat "$STAGE/pigeon_nf.ready")" ] || { log "No matching full-launch record"; exit 12; }
+    log "Sender SHA-256 matches. Full-launch record matches staged CP. Active CP not directly measured."
+    echo PIGEON_SENDER_MATCH
+    exit 0
+fi
+
 request_nf() {
     nf=$1
     case "$nf" in [2][0-9][0-9][0-9]) ;; *) return 1 ;; esac
@@ -123,6 +155,7 @@ if [ "${1:-}" = "--tune" ]; then
 fi
 case "$FREQ" in 5[0-9][0-9][0-9]) ;; *) exit 2 ;; esac
 [ "$FREQ" -ge 5470 ] && [ "$FREQ" -le 5969 ] || exit 2
+check_pair || { log "Unverified receiver files. Restage from Mac."; exit 12; }
 rm -f "$STAGE/pigeon_nf.ready"
 
 # Normal image: MUST be the ADB-patched volatile version. Stock normal.img does
@@ -373,12 +406,12 @@ initial_nf=$((2284 + FREQ - 5470))
 request_nf "$initial_nf" || exit 9
 die "busybox nohup /tmp/pigeon_iq_tx $HALVES </dev/null >/tmp/iq_tx.log 2>&1 & echo \$! >/tmp/iq.pid" || log "launch channel closed unexpectedly, checking PID"
 sleep 1
-# The PID belongs to the remote shell.
-# shellcheck disable=SC2016
-die 'p=$(cat /tmp/iq.pid); test "$(busybox readlink /proc/$p/exe)" = /tmp/pigeon_iq_tx && echo RUNNING' | grep -q RUNNING || {
-    die 'busybox tail -n 4 /tmp/iq_tx.log'
+check_sender || {
+    log "Live sender executable not verified"
+    die 'touch /tmp/pigeon_stop' || true
     exit 8
 }
+log "Live sender SHA-256 matches the staged sender"
 if ! initial_nf_applied "$initial_nf"; then
     sleep 1
     if ! initial_nf_applied "$initial_nf"; then
@@ -396,5 +429,9 @@ if [ "${1:-}" != "--sender-only" ]; then
     log "  dji_sdrs_agent re-enabled for keepalive"
 fi
 
-touch "$STAGE/pigeon_nf.ready"
+if [ "${1:-}" = "--sender-only" ]; then
+    log "Sender-only launch. Active CP unknown."
+    sums=sender-only
+fi
+printf '%s\n' "$sums" > "$STAGE/pigeon_nf.ready"
 log "Pigeon sender running. Host must verify bulk throughput."
