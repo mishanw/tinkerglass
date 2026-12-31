@@ -883,9 +883,11 @@ int main(int argc, char **argv) {
     pthread_t th, cl, pa;
     if (file && !(g_file = fopen(file, "rb"))) { perror(file); return 1; }
     if (!file && radio_open() < 0) return 1;
+    /* Pigeon supplies phase increments. Sparrow's amplitude AGC has no input here. */
+    if (phase_only()) { g_gain = 0; g_auto = 0; }
     const int fast = !file && g_auto && !fixed_flags;
     if (fast) g_gain = GAIN_FAST_START;
-    if (!file) radio_gain(g_gain);
+    if (!file && !phase_only()) radio_gain(g_gain);
     if (!file && radio_tune(mhz) < 0) { fprintf(stderr, "radio: cannot tune to %d MHz\n", mhz); goto out; }
     g_width = set.shape == PIC_SHAPE_169 ? PIC_WIDE : set.shape == PIC_SHAPE_2X ? PIC_2X_W : PIC_W;
     g_height = set.shape == PIC_SHAPE_2X ? PIC_2X_H : PIC_H;

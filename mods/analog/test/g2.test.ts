@@ -19,3 +19,14 @@ test("G2 queue, display pattern, acquisition and phase conversion", { skip: proc
 test("G2 rejects wrong receiver images, processes and stage receipts", { skip: process.platform === "win32" }, () => {
   execFileSync("python3", ["-I", "mods/analog/test/g2_receiver_test.py"]);
 });
+
+test("G2 scan finds clean and clipped R1 video without a power estimate", { skip: process.platform === "win32" }, () => {
+  const dir = tmpDir("tg-g2-scan-");
+  try {
+    const bin = join(dir, "scan");
+    execFileSync("cc", ["-std=gnu11", "-O2", "-ffp-contract=off", "mods/analog/test/g2_scan_test.c", "-o", bin, "-lm"]);
+    execFileSync(bin, [join(dir, "scan.txt")]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
