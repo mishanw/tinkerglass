@@ -111,14 +111,9 @@ for f in normal.img cp.img info.img; do
     fi
 done
 
-# Verify tools exist
-for f in "$SDR_DIR/pigeon_adb" "$SDR_DIR/pigeon_iq_tx" "$SDR_DIR/pigeon_rta7_hook.bin" "$DIE_USB_DIR/die_probe"; do
-    if [ ! -f "$f" ]; then
-        echo "Building OpenDJI Pigeon tools..."
-        (cd "$SDR_DIR" && sh build.sh)
-        break
-    fi
-done
+# Always rebuild die-side tools to prevent stale binaries after branch changes
+echo "Building OpenDJI Pigeon tools (clean)..."
+(cd "$SDR_DIR" && sh build.sh)
 [ -f "$DIE_USB_DIR/die_probe" ] || { echo "ERROR: die_probe not built" >&2; exit 1; }
 
 echo "=== G2 Pigeon Staging ==="
