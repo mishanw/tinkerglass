@@ -74,8 +74,9 @@ case "${1:-}" in ""|--sender-only|--tune) ;; *) exit 2 ;; esac
 grep -q "^tmpfs $STAGE tmpfs " /proc/mounts || { log "RAM stage missing"; exit 11; }
 
 # The two files live on different Linux systems. ADB must explicitly forward
-# the request to Pigeon. Its legacy shell doesn't propagate remote exit codes.
-die() { "$PIGEON_ADB" "$PIGEON_NODE" "$1"; }
+# the request to Pigeon. The host's own adb sees the die as "pigeon" (transport_id 1)
+# after a successful boot. pigeon_adb (raw USB) is unreliable; use standard adb.
+die() { /system/bin/adb -s pigeon shell "$1"; }
 request_nf() {
     nf=$1
     case "$nf" in [2][0-9][0-9][0-9]) ;; *) return 1 ;; esac
@@ -226,24 +227,27 @@ $FASTBOOT flash modem-amt /cali/sdr/nvram/amt.bin
 $FASTBOOT flash modem-package "$STAGE/cp_volatile.img"
 # modem-normal boots Linux on the die — may disconnect fastboot
 $FASTBOOT flash modem-normal "$NORMAL_IMG" || true
-# LK needs time to process the flash; wait for it to re-enumerate at d00d
-sleep 5
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-    for d in /sys/bus/usb/devices/*; do
-        [ "$(cat "$d/idProduct" 2>/dev/null)" = "d00d" ] && {
-            $FASTBOOT continue 2>/dev/null && log "fastboot continue sent" || true
-            break 2
-        }
+sleep 2
+# Try fastboot reboot first (OpenDJI approach), then continue, then wait for auto-boot
+$FASTBOOT reboot 2>/dev/null && log "fastboot reboot sent" || {
+    sleep 3
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        for d in /sys/bus/usb/devices/*; do
+            [ "$(cat "$d/idProduct" 2>/dev/null)" = "d00d" ] && {
+                $FASTBOOT continue 2>/dev/null && log "fastboot continue sent" || true
+                break 2
+            }
+        done
+        sleep 2
     done
-    sleep 2
-done
+}
 
 # Wait for Pigeon Linux (2ca3:5002)
 fi
 
 log "[5/5] Waiting for Pigeon Linux (2ca3:5002)..."
 PIGEON_NODE=""
-for _ in $(seq 1 40); do
+for _ in $(seq 1 60); do
     sleep 1
     for d in /sys/bus/usb/devices/*; do
         [ -f "$d/idVendor" ] || continue
@@ -258,40 +262,90 @@ for _ in $(seq 1 40); do
     done
 done
 if [ -z "$PIGEON_NODE" ]; then
-    log "ERROR: Pigeon (2ca3:5002) not found after 40s."
+    log "ERROR: Pigeon (2ca3:5002) not found after 60s."
     if [ "${1:-}" != "--sender-only" ]; then setprop dji.sdrs_agent_service 1; fi
     exit 6
 fi
 log "  Pigeon online at $PIGEON_NODE"
 
-# Re-enable dji_sdrs_agent for keepalive: without it the die resets after ~45s.
-# The agent uses other interfaces; interface 6 (ADB) stays free for us.
-if [ "${1:-}" != "--sender-only" ]; then
-    setprop dji.sdrs_agent_service 1
-    sleep 2
-    log "  dji_sdrs_agent re-enabled for keepalive"
+# Wait for die's adbd to start and USB gadget to settle. Without this delay,
+# pigeon_adb gets "recv timeout/error" because the ADB functionfs endpoint
+# is registered but adbd hasn't opened it yet.
+log "  Waiting for die adbd to start..."
+sleep 8
+
+# Re-read the devnode — the die may have re-enumerated during boot settling
+PIGEON_NODE=""
+for d in /sys/bus/usb/devices/*; do
+    [ -f "$d/idVendor" ] || continue
+    v=$(cat "$d/idVendor" 2>/dev/null)
+    p=$(cat "$d/idProduct" 2>/dev/null)
+    if [ "$v" = "2ca3" ] && [ "$p" = "5002" ]; then
+        b=$(cat "$d/busnum")
+        n=$(cat "$d/devnum")
+        PIGEON_NODE=$(printf '/dev/bus/usb/%03d/%03d' "$b" "$n")
+        break
+    fi
+done
+if [ -z "$PIGEON_NODE" ]; then
+    log "ERROR: die disappeared during adbd wait"
+    exit 6
 fi
+log "  Die devnode refreshed: $PIGEON_NODE"
 
 iface="$d/$(basename "$d"):1.6"
+# Diagnostic: show interface state
+log "  iface=$(basename "$iface") class=$(cat "$iface/bInterfaceClass" 2>/dev/null) sub=$(cat "$iface/bInterfaceSubClass" 2>/dev/null) proto=$(cat "$iface/bInterfaceProtocol" 2>/dev/null)"
+driver=$(cat "$iface/driver/module" 2>/dev/null || readlink "$iface/driver" 2>/dev/null || echo "none")
+log "  driver bound to iface6: $driver"
+
 if [ "$(cat "$iface/bInterfaceClass")" != ff ] ||
    [ "$(cat "$iface/bInterfaceSubClass")" != 42 ] ||
    [ "$(cat "$iface/bInterfaceProtocol")" != 01 ] ||
    [ ! -d "$iface/ep_06" ] || [ ! -d "$iface/ep_87" ]; then
-    log "Interface 6 is not the expected ADB transport; leaving it alone"
+    log "Interface 6 is not the expected ADB transport; subclass=$(cat "$iface/bInterfaceSubClass" 2>/dev/null)"
     exit 7
 fi
-# Each call opens a fresh shell. Wait for adbd, then send bounded base64
-# chunks. The legacy shell protocol does not report remote exit status.
-ready=0
-for _ in 1 2 3; do
-    if die 'echo READY' | grep -q READY; then ready=1; break; fi
+
+# Unbind any kernel driver from interface 6 — it blocks userspace pigeon_adb
+ifname=$(basename "$iface")
+if [ -d "$iface/driver" ]; then
+    log "  Unbinding kernel driver from $ifname"
+    echo "$ifname" > "$iface/driver/unbind" 2>/dev/null || true
     sleep 1
+fi
+
+# Also check devnode exists and is accessible
+if [ ! -c "$PIGEON_NODE" ]; then
+    log "  devnode $PIGEON_NODE not a char device — waiting"
+    sleep 3
+fi
+ls -la "$PIGEON_NODE" 2>&1 | while read line; do log "  $line"; done
+
+# Wait for the host's adb server to discover the die. pigeon_bringup.py (or our
+# own GPIO+fastboot boot) leaves the die enumerated; the host's adbd connects
+# as transport "pigeon". Poll until `adb -s pigeon shell` works.
+ready=0
+for attempt in 1 2 3 4 5 6 7 8; do
+    result=$(die 'echo READY' 2>&1) || true
+    if echo "$result" | grep -q READY; then ready=1; break; fi
+    log "  adb attempt $attempt: $(echo "$result" | tr '\n' ' ' | head -c 100)"
+    sleep 3
 done
-[ "$ready" = 1 ] || exit 7
-# Kill ALL stock usb_bulk_raw processes — they hold the functionfs endpoints
-# and block pigeon_iq_tx from opening /dev/usb-ffs/bulk10/ep2.
-die 'for p in $(busybox pidof usb_bulk_raw); do kill -9 $p 2>/dev/null; done' || true
-sleep 1
+[ "$ready" = 1 ] || { log "host adb cannot reach die after 8 retries"; exit 7; }
+# DON'T kill usb_bulk_raw10 — it holds the FFS ep0 descriptors that keep
+# the USB function configured. pigeon_iq_tx coexists by opening ep2 alongside it.
+# (Killing it deconfigures the function and breaks the host-side URB path.)
+
+# Unbind any kernel driver from interface 10 on the HOST so capture_pigeon.c
+# can CLAIMINTERFACE via USBDEVFS.
+iface10="$d/$(basename "$d"):1.10"
+if [ -d "$iface10/driver" ]; then
+    ifname10=$(basename "$iface10")
+    log "  Unbinding kernel driver from $ifname10 (data interface)"
+    echo "$ifname10" > "$iface10/driver/unbind" 2>/dev/null || true
+    sleep 1
+fi
 die 'touch /tmp/pigeon_stop; sleep 1; rm -f /tmp/tx.b64 /tmp/pigeon_stop' || exit 7
 payload=$(busybox base64 "$PIGEON_IQ" | tr -d '\r\n')
 [ -n "$payload" ] || exit 7
@@ -327,5 +381,13 @@ if ! initial_nf_applied "$initial_nf"; then
     fi
 fi
 log "Pigeon mailbox accepted initial NF $initial_nf with zero faults. RF sync still required."
+
+# NOW re-enable keepalive — pigeon_iq_tx is running and owns the bulk endpoints.
+# The agent uses other interfaces; it won't interfere with the running sender.
+if [ "${1:-}" != "--sender-only" ]; then
+    setprop dji.sdrs_agent_service 1
+    log "  dji_sdrs_agent re-enabled for keepalive"
+fi
+
 touch "$STAGE/pigeon_nf.ready"
 log "Pigeon sender running. Host must verify bulk throughput."
