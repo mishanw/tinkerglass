@@ -20,6 +20,7 @@ typedef struct {
     int video;              /* analog.status's: 0 when the goggles say "No video signal" */
     int sync;               /* % of the last second's lines on time */
     int signal_db;          /* as analog.status's signal_db: the strongest antenna's */
+    int phase_only;         /* 1 when gain/level is unavailable (Pigeon phase stream) */
     const char *channel;    /* "B3" */
     int batt_pct;           /* 0..100 goggles battery from dji_sys log, or -1 if unavailable */
     int batt_charging;      /* 1 while charging */

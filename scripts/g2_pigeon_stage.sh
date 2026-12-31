@@ -1,13 +1,8 @@
 #!/usr/bin/env bash
 # g2_pigeon_stage.sh — Build volatile Pigeon images + push all artifacts to G2.
-# Runs from Mac. Must be called once per boot before analog activation.
-#
-# This script is the missing link between pigeon_patch_analog.py (which builds
-# the ADB-patched volatile images offline) and pigeon_ondevice.sh (which runs
-# the bring-up on-device). Without it, pigeon_ondevice.sh falls back to stock
-# normal.img which does NOT have the ADB interface patch, causing pigeon_adb
-# to timeout with "recv timeout/error" (interface 6 subclass 43 instead of 42).
-#
+# A pre-existing, dedicated RAM filesystem is mandatory. Never create a
+# staging directory or backup on persistent storage. A path check cannot
+# guarantee that the mount or the device stays the same across ADB calls.
 # Usage:
 #   ./scripts/g2_pigeon_stage.sh --vendor-dir ~/Developer/g2-firmware-archive/pull/vendor/modem_firmware/pigeon/pigeon
 #   ./scripts/g2_pigeon_stage.sh --freq 5658 --serial 987654321ABCDEF --vendor-dir ...
@@ -63,23 +58,46 @@ require_g2() {
     fi
 }
 
-if [ "$MODE" = "verify" ]; then
-    echo "=== Verifying G2 Pigeon staging ==="
+
+# Check a positive marker as older shell transports can lose exit status.
+# Reject a missing, shadowed or aliased mount and linked output files.
+check_stage() {
+    local mode="$1" marker
     require_g2
-    adb_sh "
+    marker=$(adb_sh "
         stage='$STAGE_DEVICE'
-        echo 'tmpfs:' && grep -c \"^tmpfs \$stage tmpfs\" /proc/mounts
+        cd \"\$stage\" && [ \"\$(pwd -P)\" = \"\$stage\" ] || exit 1
+        count=0
+        while read -r src path kind rest; do
+            case \"\$path\" in
+                \"\$stage\") [ \"\$kind\" = tmpfs ] || exit 1; count=\$((count+1)) ;;
+                \"\$stage\"/*) exit 1 ;;
+            esac
+        done < /proc/mounts
+        [ \"\$count\" = 1 ] || exit 1
         for f in normal_volatile.img cp_volatile.img info_volatile.img die_probe pigeon_adb pigeon_iq_tx pigeon_ondevice.sh; do
-            if [ -f \"\$stage/\$f\" ] && [ -s \"\$stage/\$f\" ]; then
-                sz=\$(stat -c%s \"\$stage/\$f\" 2>/dev/null || wc -c < \"\$stage/\$f\")
-                echo \"OK: \$f (\$sz bytes)\"
-            else
-                echo \"MISSING: \$f\"
+            [ ! -L \"\$f\" ] || exit 1
+            if [ '$mode' = complete ] || [ -e \"\$f\" ]; then
+                [ -f \"\$f\" ] && [ -s \"\$f\" ] || exit 1
             fi
         done
-    "
+        echo stage-checked
+    " | tr -d '\r') || return 1
+    [ "$marker" = stage-checked ]
+}
+check_stage_or_stop() {
+    if ! check_stage "$1"; then
+        echo "ERROR: cannot verify dedicated tmpfs and safe $1 staging files. Stopping." >&2
+        exit 1
+    fi
+}
+
+if [ "$MODE" = "verify" ]; then
+    check_stage_or_stop complete
+    echo "7 nonempty regular files on tmpfs. Contents and running firmware unverified."
     exit 0
 fi
+check_stage_or_stop existing
 
 # Require vendor-dir for staging
 if [ -z "$VENDOR_DIR" ]; then
@@ -126,21 +144,9 @@ echo "  Built: $(ls -lh "$OUT_IMGS"/*.img | awk '{print $NF, $5}' | tr '\n' ' ')
 echo "[2/4] Connecting to Goggles 2..."
 require_g2
 
-# Step 3: Mount tmpfs + push
-echo "[3/4] Mounting tmpfs at $STAGE_DEVICE and pushing artifacts..."
-adb_sh "
-    mkdir -p '$STAGE_DEVICE'
-    if ! grep -q '^tmpfs $STAGE_DEVICE tmpfs ' /proc/mounts; then
-        HOLD='${STAGE_DEVICE}_hold'
-        mkdir -p \"\$HOLD\"
-        # Preserve any existing files
-        cp -a '$STAGE_DEVICE/.' \"\$HOLD/\" 2>/dev/null || true
-        mount -t tmpfs -o size=40m,mode=0755 tmpfs '$STAGE_DEVICE'
-        cp -a \"\$HOLD/.\" '$STAGE_DEVICE/' 2>/dev/null || true
-        rm -rf \"\$HOLD\"
-    fi
-    echo tmpfs-ready
-"
+# Step 3: Never proceed on a fallback storage path.
+echo "[3/4] Rechecking the RAM filesystem..."
+check_stage_or_stop existing
 
 # Push volatile images (renamed to match pigeon_ondevice.sh expectations)
 adb_cmd push "$OUT_IMGS/normal_adb_plain.img" "$STAGE_DEVICE/normal_volatile.img" >/dev/null
@@ -160,30 +166,5 @@ adb_sh "chmod 755 '$STAGE_DEVICE/die_probe' '$STAGE_DEVICE/pigeon_adb' '$STAGE_D
 
 # Step 4: Verify
 echo "[4/4] Verifying staged artifacts..."
-result=$(adb_sh "
-    cd '$STAGE_DEVICE' || exit 1
-    ok=0 fail=0
-    for f in normal_volatile.img cp_volatile.img info_volatile.img die_probe pigeon_adb pigeon_iq_tx pigeon_ondevice.sh; do
-        if [ -f \"\$f\" ] && [ -s \"\$f\" ]; then
-            ok=\$((ok+1))
-        else
-            echo \"MISSING: \$f\" >&2
-            fail=\$((fail+1))
-        fi
-    done
-    echo \"\${ok}/7 files staged\"
-    [ \"\$fail\" -eq 0 ] || exit 1
-    # Verify tmpfs
-    grep -q '^tmpfs $STAGE_DEVICE tmpfs ' /proc/mounts && echo 'tmpfs: OK' || echo 'tmpfs: MISSING'
-" 2>&1)
-echo "  $result"
-
-echo ""
-echo "=== Staging Complete ==="
-echo "  All artifacts at $STAGE_DEVICE (tmpfs, volatile)"
-echo "  normal_volatile.img has ADB patch (interface 6 subclass 42)"
-echo "  cp_volatile.img has RTA7 hook + 5.8 GHz band-lock (freq=${FREQ_MHZ} MHz)"
-echo "  Power cycle = 100% stock (tmpfs cleared)"
-echo ""
-echo "  Next: activate analog via TG console or:"
-echo "    adb shell '$STAGE_DEVICE/pigeon_ondevice.sh'"
+check_stage_or_stop complete
+echo "7 nonempty regular files on tmpfs. Contents and running firmware unverified."

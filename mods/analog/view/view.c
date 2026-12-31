@@ -26,6 +26,9 @@
 #include <unistd.h>
 #include "antenna.h"
 #include "fm_cvbs_demod.h"
+#ifdef CVBS_ROW_SINK
+#error "field_grow requires complete scanline storage, not the sender row sink"
+#endif
 #include "settings.h"
 #include "load.h"
 #include "offset.h"
@@ -44,6 +47,7 @@
 #include "service.h"
 #include "video.h"
 #include "tg_contract.h"
+#include "../gen/tg_analog_contract.h"
 
 
 /* Ahead of the goggles' other programs, which keep all four cores busy: with normal priority half of a
@@ -475,6 +479,7 @@ static void clean(const radio_frame_t *r) {
     static uint32_t lost;
     lost += r->u.h.lost;
     if (!r->u.h.n) return;
+    if (r->u.h.n > OFFSET_BLOCK) { lost += r->u.h.n; return; }
     const uint8_t *src = r->u.bytes + sizeof r->u.h;
     block_t *b = &C.b[C.wr % BLOCKS];
     b->n = r->u.h.n; b->ant = (int)IQP_FMT_ANT(r->u.h.fmt); b->lost = lost; b->epoch = r->gain_epoch; b->ideal = skew_ideal(&g_skew);
@@ -687,7 +692,12 @@ static int signal_db(int peak, int gain) {
     return (int)lrint(20 * log10((peak < 1 ? 1 : peak) / 2047.0)) - gain - 30;
 }
 
-static int g_video = 1;                 /* status()'s verdict; atomic */
+/* Phase differences carry no amplitude or calibrated receiver gain. */
+static int phase_only(void) {
+    return TG_RECEIVER_LAYOUT == 2 && !g_file;
+}
+
+static int g_video = TG_RECEIVER_LAYOUT != 2;   /* status()'s verdict; atomic */
 
 /* For the HUD's thread, every 200 ms: the lines on time of the last second. Not the fields status() calls clear: a
  * transmitter that deviates far measures as noise with a clean picture */
@@ -698,7 +708,8 @@ static void hud_sample(hud_in_t *in) {
     for (int a = 0; a < 4; a++) __atomic_load(&g_antnow[a], &in->power[a], __ATOMIC_RELAXED);
     in->video = w ? __atomic_load_n(&g_video, __ATOMIC_RELAXED) : 0;
     in->sync = hud_lines(&lines, __atomic_load_n(&g_kept, __ATOMIC_RELAXED));
-    in->signal_db = w ? signal_db((int)(w & 0xffffu), (int)(w >> 16 & 255u) - 128) : 0;
+    in->phase_only = phase_only();
+    in->signal_db = w && !in->phase_only ? signal_db((int)(w & 0xffffu), (int)(w >> 16 & 255u) - 128) : 0;
     in->four = in->ants == 0x0fu;                   /* IQ8X4 carries all four */
     in->channel = g_name;
     in->bars_beside = g_width < TG_SCREEN_W;         /* black bars beside a 4:3 picture */
@@ -707,6 +718,7 @@ static void hud_sample(hud_in_t *in) {
 static void status(int mhz) {
     static unsigned fields, synced, lines, on_time, line_ctr;
     static video_t v = VIDEO_INIT;
+    static video_t vp;
     static uint64_t jumps, steps;
     char t[256];
     pthread_mutex_lock(&C.mu);
@@ -719,11 +731,14 @@ static void status(int mhz) {
     const unsigned all = D.line_ctr - line_ctr, kept = all ? (D.hsync_on_time - on_time) * 100 / all : 0;
     jumps = g_jumps; steps = g_steps; lines = g_lines; line_ctr = D.line_ctr; on_time = D.hsync_on_time;
     const video_second_t sec = { .fields = n, .clear = ok, .noise = pct, .syncs = l, .on_time = kept };
-    const int locking = g_fields < 60, video = video_next(&v, &sec, locking), link = video_link(&sec, locking);
+    const int locking = g_fields < 60;
+    const int video = phase_only() ? video_phase_next(&vp, &sec, locking) : video_next(&v, &sec, locking);
+    const int link = video_link(&sec, locking);
     const int battery = hud_battery_known();
     __atomic_store_n(&g_video, video, __ATOMIC_RELAXED);
+    const int db = phase_only() ? 0 : signal_db(peak, gain);
     snprintf(t, sizeof t, "state=viewing\nlink=%d\nvideo=%d\nnoise=%u\nsync=%u\nlines=%u\nsignal_db=%d\nchannel=%s\nfreq_mhz=%d\nstandard=%s\nhud_battery=%d\n",
-             link, video, pct, n ? 100 * ok / n : 0, kept, signal_db(peak, gain), g_name, mhz,
+             link, video, pct, n ? 100 * ok / n : 0, kept, db, g_name, mhz,
              D.out_h == 288 ? "PAL" : "NTSC", battery);
     /* It is on flash: at once when something changed, else every 3 s (the service waits 6) */
     static int was = -1, same;

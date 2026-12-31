@@ -35,6 +35,12 @@ typedef struct {
     unsigned on_time;           /* %, lines whose sync came one line after the last (hsync_on_time) */
 } video_second_t;
 
+/* Without a field count a phase-only receiver can otherwise stay in the
+ * initial quarter-second status cadence forever. */
+static inline int video_acquiring(int phase_only, unsigned fields, uint64_t elapsed_us) {
+    return fields < 60 && (!phase_only || elapsed_us < 1000000u);
+}
+
 /* locking: the first second. It is asked about in quarters, too short to go by the lines, and says nothing against a
  * picture */
 static inline int video_lines(const video_second_t *s, int locking) { return !locking && s->on_time >= LINES_VIDEO; }
@@ -53,5 +59,17 @@ static inline int video_next(video_t *v, const video_second_t *s, int locking)
      * range the notice must not flicker */
     else if (s->clear * 4 > s->fields || v->seen >= 2) v->video = 1;
     return v->video;
+}
+
+/* A phase stream alone does not imply a picture. Start dark and require
+ * actual fields before applying the ordinary loss/recovery hysteresis. */
+static inline int video_phase_next(video_t *v, const video_second_t *s, int locking) {
+    if (!s->fields) {
+        v->seen = 0;
+        if (v->none < 2) v->none++;
+        if (v->none >= 2) v->video = 0;
+        return v->video;
+    }
+    return video_next(v, s, locking);
 }
 #endif
