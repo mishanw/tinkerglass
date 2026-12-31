@@ -51,7 +51,11 @@
 
 TG_MOD("analog");
 
-#define BUILD_LINE "ro.build.version.incremental=38460"   /* fw 01.00.1600 */
+#if TG_RECEIVER_LAYOUT == 2
+#define BUILD_LINE "ro.build.version.incremental=39158"   /* G2 fw 01.15.0000 */
+#else
+#define BUILD_LINE "ro.build.version.incremental=38460"   /* G3 fw 01.00.1600 */
+#endif
 
 /* GOT slot of OnSetToSetUavType, relative to the tile class vtable. Relative
  * to a symbol because libew_gls.so is not linked at address 0. */
@@ -384,10 +388,14 @@ int tg_mod_init(const tg_host *host)
     if (!build_ok(buf)) {
         /* The offsets above are for this one build; on anything else the
            pointer checks would fail anyway, but fail before patching. */
-        TG_LOG(H, TG_WARN, "off: needs fw 01.00.1600 (build 38460)");
+        TG_LOG(H, TG_WARN, "off: needs fw %s (build %s)",
+               TG_RECEIVER_LAYOUT == 2 ? "01.15.0000" : "01.00.1600",
+               TG_RECEIVER_LAYOUT == 2 ? "39158" : "38460");
         return 0;
     }
 
+#if TG_RECEIVER_LAYOUT != 2
+    /* G3/N3: hook into DJI's Embedded Wizard UI to add the ANALOG menu row. */
     pthread_t th;
     pthread_attr_t a;
     pthread_attr_init(&a);
@@ -395,6 +403,9 @@ int tg_mod_init(const tg_host *host)
     int r = pthread_create(&th, &a, worker, NULL);
     pthread_attr_destroy(&a);
     if (r != 0) TG_LOG(H, TG_ERROR, "off: no worker thread");
+#else
+    TG_LOG(H, TG_INFO, "g2: skipping EW hooks (file-based activation only)");
+#endif
     if (analog_entry_start(host) != 0)   /* consumes the press files */
         TG_LOG(H, TG_ERROR, "off: no entry thread");
     return 0;   /* everything above only declined; the start stays healthy */
