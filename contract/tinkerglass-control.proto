@@ -287,6 +287,8 @@ message TgdStatus {
   TgdSession session = 22;
   string stock_ui = 23;             // init's state of the stock UI service
   optional bool vendor_ro = 24;     // absent: unknown
+  bool ram = 25;                     // running from a RAM install (gone after reboot)
+  bool disabled = 26;                // boot start disabled (kill switch)
   reserved 10, 14;
 }
 
