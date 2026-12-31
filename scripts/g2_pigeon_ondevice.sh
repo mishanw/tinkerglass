@@ -434,8 +434,16 @@ if ! initial_nf_applied "$initial_nf"; then
 fi
 log "Pigeon mailbox accepted initial NF $initial_nf with zero faults. RF sync still required."
 
-# Retain the sender's automatic quantization policy. Host phase steps
-# do not establish an input level or justify a forced start-up tier.
+# Pin IQ8 shift tier to prevent auto-shift oscillation.
+# Without this, pick_iq_shift_tier() hunts between -4 and +6 on weak signals,
+# producing discontinuities the decoder cannot track (static, no H-sync lock).
+# Tier 3 is a safe default for a nearby VTX; the host can adjust via --force-shift.
+SHIFT_TIER="${TG_ANALOG_PIGEON_SHIFT:-3}"
+MB_SHIFT_MAGIC=$((0x0F800000 + 27 * 4))
+MB_SHIFT_TIER=$((0x0F800000 + 26 * 4))
+die "busybox devmem $(printf '0x%X' $MB_SHIFT_MAGIC) 32 0x53484654 && busybox devmem $(printf '0x%X' $MB_SHIFT_TIER) 32 $SHIFT_TIER" && \
+    log "  Shift tier pinned to $SHIFT_TIER" || \
+    log "  WARNING: could not pin shift tier (busybox devmem failed)"
 
 # NOW re-enable keepalive — pigeon_iq_tx is running and owns the bulk endpoints.
 # The agent uses other interfaces; it won't interfere with the running sender.

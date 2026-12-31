@@ -230,10 +230,10 @@ static int pigeon_on_usb(void) {
     return found;
 }
 
-enum pigeon_action { START_RECEIVER, VERIFY_RECEIVER, TUNE_RECEIVER, RESTORE_STOCK };
+enum pigeon_action { START_RECEIVER, VERIFY_RECEIVER, TUNE_RECEIVER, RESTORE_STOCK, FORCE_SHIFT };
 static int run_pigeon(enum pigeon_action action, int nf) {
-    static const char *const args[] = { NULL, "--verify-running", "--tune", "--restore" };
-    static const char *const names[] = { "starting Pigeon", "verifying sender", "requesting Pigeon NF", "returning to DJI" };
+    static const char *const args[] = { NULL, "--verify-running", "--tune", "--restore", "--force-shift" };
+    static const char *const names[] = { "starting Pigeon", "verifying sender", "requesting Pigeon NF", "returning to DJI", "setting shift tier" };
     if (!is_path_tmpfs(PIGEON_STAGE)) {
         fprintf(stderr, "radio: missing dedicated Pigeon RAM stage\n");
         return -1;
@@ -540,7 +540,12 @@ void radio_done(void) {
 
 void radio_direct(void (*take_frame)(radio_frame_t *)) { (void)take_frame; }     /* never: radio_small() is 0 */
 int radio_small(void) { return 0; }
-void radio_gain(int db) { (void)db; }  /* phase-only, no calibrated gain */
+void radio_gain(int db) {
+    int tier = 3 + db / 3;
+    if (tier < -4) tier = -4;
+    if (tier > 8) tier = 8;
+    run_pigeon(FORCE_SHIFT, tier);
+}
 void radio_gain_again(int db) { radio_gain(db); }
 void radio_fields(uint32_t run, uint32_t at, uint32_t len16) { (void)run; (void)at; (void)len16; }
 void radio_stats(radio_stats_t *s) { pthread_mutex_lock(&R.mu); *s = R.st; pthread_mutex_unlock(&R.mu); }
