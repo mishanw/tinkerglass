@@ -117,13 +117,15 @@ case "$FREQ" in 5[0-9][0-9][0-9]) ;; *) exit 2 ;; esac
 [ "$FREQ" -ge 5470 ] && [ "$FREQ" -le 5969 ] || exit 2
 rm -f "$STAGE/pigeon_nf.ready"
 
-# Normal image: prefer volatile if staged, fall back to stock.
-# The CP image (with RTA7 hook) must always be staged; normal.img is just the
-# die's Linux kernel+rootfs and stock works fine in checksum-only mode (0x214).
+# Normal image: MUST be the ADB-patched volatile version. Stock normal.img does
+# NOT have the ADB interface 6 patch (setup_usb.sh), so the die boots with
+# subclass 43 instead of 42, and pigeon_adb cannot connect. This was the root
+# cause of "pigeon_adb: recv timeout/error" failures.
 NORMAL_IMG="$STAGE/normal_volatile.img"
 if [ ! -f "$NORMAL_IMG" ]; then
-    NORMAL_IMG="/vendor/modem_firmware/pigeon/normal.img"
-    log "Using stock normal.img (no volatile staged)"
+    log "ERROR: $NORMAL_IMG missing. Run g2_pigeon_stage.sh from Mac first."
+    log "Stock normal.img does NOT work — it lacks the ADB interface 6 patch."
+    exit 2
 fi
 # Info image: prefer volatile, fall back to stock.
 INFO_IMG="$STAGE/info_volatile.img"

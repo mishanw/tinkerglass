@@ -252,7 +252,7 @@ static int pigeon_ensure_tmpfs(void) {
     /* Pigeon staging: the script requires tmpfs for volatile safety */
     if (!is_path_tmpfs(PIGEON_STAGE)) {
         if (access(PIGEON_STAGE "/normal_volatile.img", F_OK) != 0) {
-            fprintf(stderr, "radio: no staged firmware at %s\n", PIGEON_STAGE); fflush(stderr);
+            fprintf(stderr, "radio: no staged firmware at %s — run g2_pigeon_stage.sh from Mac first\n", PIGEON_STAGE); fflush(stderr);
             return -1;
         }
         if (mount_tmpfs_at(PIGEON_STAGE, TG_PATH_DATA_ROOT "/pigeon_hold", 40) != 0)
