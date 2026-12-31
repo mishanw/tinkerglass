@@ -215,17 +215,22 @@ int tg_mod_init(const tg_host *host) {
 #else
     const int data_layout = 0;
 #endif
-    /* C++ members of DJI's BuzzerManager (libapp_util.so), by their mangled names. Goggles 2's
-     * BuzzerManager::playBack is a no-op stub; its UI uses the audio_play WAV path, so do not
-     * start the melody worker or claim buzzer support there. */
-    g_instance = (get_instance_fn)dlsym(RTLD_DEFAULT, "_ZN13BuzzerManager11getInstanceEv");
-    g_play_back = (play_back_fn)dlsym(RTLD_DEFAULT, "_ZN13BuzzerManager8playBackEiii");
     if (data_layout) {
-        TG_LOG(H, TG_INFO, "Goggles 2: audio_play WAV path; melody sets are not available, Off mutes WAVs");
-    } else if (!g_instance || !g_play_back) {
-        TG_LOG(H, TG_WARN, "DJI's buzzer API not found; all sounds stay stock");
-        return 0;   /* harmless: stock sounds, not a failed start */
+        /* The G2 uses WAV playback. Its BuzzerManager exports can be inert stubs. */
+        audio_play_fn real = (audio_play_fn)dlsym(RTLD_NEXT, "audio_play");
+        if (!real) {
+            TG_LOG(H, TG_WARN, "Goggles 2: WAV playback unavailable, leaving stock sounds alone");
+            return 0;
+        }
+        __atomic_store_n(&g_real_audio, real, __ATOMIC_RELEASE);
+        TG_LOG(H, TG_INFO, "Goggles 2: WAV playback, only Off applies");
     } else {
+        g_instance = (get_instance_fn)dlsym(RTLD_DEFAULT, "_ZN13BuzzerManager11getInstanceEv");
+        g_play_back = (play_back_fn)dlsym(RTLD_DEFAULT, "_ZN13BuzzerManager8playBackEiii");
+        if (!g_instance || !g_play_back) {
+            TG_LOG(H, TG_WARN, "DJI's buzzer API not found, all sounds stay stock");
+            return 0;
+        }
         pthread_condattr_t ca;
         pthread_condattr_init(&ca);
         pthread_condattr_setclock(&ca, CLOCK_MONOTONIC);

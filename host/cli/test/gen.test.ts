@@ -54,7 +54,7 @@ test("the zv900 header selects the data layout, data paths, G2 SELinux builds an
   assert.match(h, /^#define TG_G2_KEY_BUTTON_DEV "event0"$/m);
   assert.match(h, /^#define TG_G2_KEY_BUTTON_TYPE 1$/m);
   assert.match(h, /^#define TG_G2_KEY_BUTTON_CODE 202$/m);
-  assert.match(h, /^#define TG_G2_KEY_TOUCH_DEV "event7"$/m);
+  assert.match(h, /^#define TG_G2_KEY_TOUCH_NAME "cyttsp5_mt"$/m);
   assert.match(h, /^#define TG_G2_KEY_TOUCH_TYPE 3$/m);
   assert.match(h, /^#define TG_G2_KEY_TOUCH_MAX 1319$/m);
   assert.match(h, /^#define TG_G2_KEY_TOUCH_TAP_PX 40$/m);

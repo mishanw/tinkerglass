@@ -231,7 +231,7 @@
     "cw_code": 336
   },
   "bypass_key": "BACK",
-  "keys_g2_note": "Goggles 2 input (fw 10.00.81.84): the back button is gpio_keys KEY_PROG3; navigation is the cyttsp5_mt touchpad (ABS_MT type B). The host drives it with tap and swipe gestures; the stock UI reads it as EW TOUCH.",
+  "keys_g2_note": "Goggles 2 input (event numbers vary by build): the back button is gpio_keys KEY_PROG3; navigation is the cyttsp5_mt touchpad (ABS_MT type B). The host drives it with tap and swipe gestures; the stock UI reads it as EW TOUCH.",
   "keys_g2": {
     "button": {
       "dev": "event0",
@@ -239,7 +239,8 @@
       "code": 202
     },
     "touch": {
-      "dev": "event7",
+      "name": "cyttsp5_mt",
+      "sysfs": "/sys/class/input",
       "type": 3,
       "max": 1319,
       "tap_px": 40,

@@ -7,6 +7,15 @@ libraries loaded at boot), raw partition writes, or touching the boot slot or bo
 Everything below is designed around avoiding those, and around always getting back to the stock
 menu.
 
+## Goggles 2 plugin preview
+
+The 01.15 plugin profiles have only been checked offline in this change. Verify touch navigation,
+return to Home, drawing and sound on a bench before relying on the goggles. Check that flight
+warnings remain visible. Screen Cast and OverLap use unauthenticated network traffic. Use a
+trusted, isolated network. Screen Cast uses digital liveview and requires a compatible receiver.
+Stop OverLap before starting Analog because they share one overlay. Hardware rendering,
+network permissions, stream playback and recovery after an unexpected exit remain untested.
+
 ## Invariants
 
 | # | Invariant | Enforced by |
