@@ -84,7 +84,9 @@ static int phase_video(int mhz, const volatile int *stop, double *score) {
     radio_stop();
     if (halves != 2) return -1;
     *score = weak;
-    return weak >= 50 && fields >= 2 && fields <= 6 && lost <= samples / 5;
+    /* The decoder can free-run fields on periodic interference. Require
+     * measured vertical cadence as well as both horizontal windows. */
+    return demod.v_locked && weak >= 50 && fields >= 2 && fields <= 6 && lost <= samples / 5;
 }
 #else
 static int cmp_level(const void *a, const void *b) {

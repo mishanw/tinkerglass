@@ -10,8 +10,7 @@
  * Copyright (c) 2026 LAP87 (view/LICENSE.OpenDJI).
  *
  * The die sends FM-S8 (frequency, not amplitude), so there is no direct signal level.
- * The RTA7 hook's per-half auto-shift tier (mb[10]) is pinned via force_sh (mb[26]/mb[27])
- * to prevent oscillation.  radio_gain() maps dB to a shift tier pushed via --force-shift.
+ * A digital shift tier has no calibrated mapping to receiver gain in dB.
  * The NF side file requests a tune. Only video sync proves reception. */
 #include "gen/tg_analog_contract.h"
 #include "view/radio.h"
@@ -71,8 +70,6 @@ static struct {
     uint32_t pos, run, carry;           /* radio_frame_t's, as in radio.c */
     uint16_t seq;
     uint8_t phase;
-    int gain_db;                        /* software gain in dB, steered by the host AGC */
-    uint32_t gain_epoch;                /* incremented on each gain change */
 } R = { .fd = -1, .mu = PTHREAD_MUTEX_INITIALIZER };
 
 uint64_t now_us(void) {
@@ -233,10 +230,10 @@ static int pigeon_on_usb(void) {
     return found;
 }
 
-enum pigeon_action { START_RECEIVER, VERIFY_RECEIVER, TUNE_RECEIVER, RESTORE_STOCK, FORCE_SHIFT };
+enum pigeon_action { START_RECEIVER, VERIFY_RECEIVER, TUNE_RECEIVER, RESTORE_STOCK };
 static int run_pigeon(enum pigeon_action action, int nf) {
-    static const char *const args[] = { NULL, "--verify-running", "--tune", "--restore", "--force-shift" };
-    static const char *const names[] = { "starting Pigeon", "verifying sender", "requesting Pigeon NF", "returning to DJI", "setting shift tier" };
+    static const char *const args[] = { NULL, "--verify-running", "--tune", "--restore" };
+    static const char *const names[] = { "starting Pigeon", "verifying sender", "requesting Pigeon NF", "returning to DJI" };
     if (!is_path_tmpfs(PIGEON_STAGE)) {
         fprintf(stderr, "radio: missing dedicated Pigeon RAM stage\n");
         return -1;
@@ -377,8 +374,8 @@ static void take(const int8_t *step, unsigned n) {
     R.delivered += n;
     if (stale) R.stale += n;
     if (t - R.report_us >= 1000000) {
-        fprintf(stderr, "radio: Pigeon %llu kB/s, repeated blocks %u/%u samples, gain %d dB\n",
-                (unsigned long long)R.delivered * 1000 / (t - R.report_us), R.stale, R.delivered, R.gain_db);
+        fprintf(stderr, "radio: Pigeon %llu kB/s, repeated blocks %u/%u samples, phase only\n",
+                (unsigned long long)R.delivered * 1000 / (t - R.report_us), R.stale, R.delivered);
         R.report_us = t;
         R.stale = R.delivered = 0;
     }
@@ -391,14 +388,6 @@ static void take(const int8_t *step, unsigned n) {
     R.pos += lost;
     if (full || stale) { R.carry += lost + n; R.pos += n; return; }
 
-    /* Compute peak from raw step magnitudes (before gain).
-     * For FM-S8, peak = max |step[i]|: a proxy for FM deviation strength. */
-    uint16_t pk = 0;
-    for (unsigned i = 0; i < n; i++) {
-        unsigned a = (unsigned)(step[i] < 0 ? -step[i] : step[i]);
-        if (a > pk) pk = (uint16_t)a;
-    }
-
     radio_frame_t *f = &R.ring[R.wr % RING];
     uint8_t *ph = f->u.bytes + sizeof f->u.h;
     memset(&f->u.h, 0, sizeof f->u.h);
@@ -407,19 +396,14 @@ static void take(const int8_t *step, unsigned n) {
     f->u.h.fmt = IQP_FMT_PHASE8;
     f->u.h.n = (uint16_t)n;
     f->u.h.lost = lost + R.carry;
-    f->u.h.peak = pk;
     R.carry = 0;
 
-    /* Phase accumulation — no gain applied to FM-S8 step values.
-     * Software gain on phase-difference samples corrupts sync-tip
-     * reconstruction (SYNC_DIFF_Q8 = -110 wraps at ~6 dB) and
-     * destroys NTSC field lock.  Gain belongs after FM-to-video
-     * decode, not before phase accumulation. */
-    const int db = __atomic_load_n(&R.gain_db, __ATOMIC_ACQUIRE);
+    /* Preserve signed phase increments including reconstructed sync tips.
+     * The legacy peak and gain-follow indicators require amplitude samples. */
     R.phase = pigeon_phase(R.phase, step, ph, n);
 
     f->t_us = t;
-    f->gain_epoch = R.gain_epoch; f->gain = db; f->led = pk > 30 ? 1 : 0;
+    f->gain_epoch = 0; f->gain = 0; f->led = 0;
     R.pos += n;
     pthread_mutex_lock(&R.mu);
     R.wr++;
@@ -556,20 +540,7 @@ void radio_done(void) {
 
 void radio_direct(void (*take_frame)(radio_frame_t *)) { (void)take_frame; }     /* never: radio_small() is 0 */
 int radio_small(void) { return 0; }
-void radio_gain(int db) {
-    if (db < -40) db = -40; if (db > 40) db = 40;
-    __atomic_store_n(&R.gain_db, db, __ATOMIC_RELEASE);
-    R.gain_epoch++;
-    /* Map gain_db to a Pigeon die IQ8 shift tier and push it via the
-     * on-device script's --force-shift command.  The RTA7 hook reads
-     * mb[26]/mb[27] on every iteration.  Tier range: -4 (amplify weak
-     * signal) to +8 (attenuate strong).  Gain 0 dB = default tier 3. */
-    int tier = 3 - db / 6;
-    if (tier < -4) tier = -4;
-    if (tier > 8) tier = 8;
-    if (access(PIGEON_STAGE "/pigeon_nf.ready", F_OK) == 0)
-        run_pigeon(FORCE_SHIFT, tier);
-}
+void radio_gain(int db) { (void)db; }  /* phase-only, no calibrated gain */
 void radio_gain_again(int db) { radio_gain(db); }
 void radio_fields(uint32_t run, uint32_t at, uint32_t len16) { (void)run; (void)at; (void)len16; }
 void radio_stats(radio_stats_t *s) { pthread_mutex_lock(&R.mu); *s = R.st; pthread_mutex_unlock(&R.mu); }

@@ -8,7 +8,7 @@
 #define TG_RECEIVER_LAYOUT 2
 #include "../view/scan.c"
 #include "../view/pigeon_stream.h"
-static enum { PICTURE, CLIPPED, CARRIER, NOISE, SHORT, DEAF, RECORDING } stimulus;
+static enum { PICTURE, CLIPPED, CARRIER, NOISE, SHORT, LINES_ONLY, DEAF, RECORDING } stimulus;
 static radio_frame_t frame;
 static uint32_t pos;
 static double angle;
@@ -34,6 +34,7 @@ radio_frame_t *radio_next(int timeout_ms) {
         double value = composite(pos / FS, 1, .7);
         double step = -0.3 + .858 / 40 * value;
         if (stimulus == CLIPPED && value < -30) step = -110 * 2 * M_PI / 256;
+        if (stimulus == LINES_ONLY) step = fmod(pos / FS, LINE) < 4.7e-6 ? -1.2 : 0;
         if (stimulus == CARRIER) step = .2;
         if (stimulus == NOISE || (stimulus == SHORT && pos > FS * .07)) step = gauss() * 2;
         int before = (int)lround(angle);
@@ -52,7 +53,7 @@ int main(int argc, char **argv) {
     int stop = 0;
     bar = 1;
     for (pal = 0; pal <= 1; ++pal) {
-        for (stimulus = PICTURE; stimulus <= SHORT; ++stimulus) {
+        for (stimulus = PICTURE; stimulus <= LINES_ONLY; ++stimulus) {
             assert(scan(argv[1], 1, &stop) == 0);
             FILE *f = fopen(argv[1], "r");
             char row[128];
@@ -62,6 +63,7 @@ int main(int argc, char **argv) {
             assert(sscanf(row, "R 1 5658 0x%*x %lf NA %d", &quality, &hit) == 2);
             printf("pal=%d case=%d sync=%.2f hit=%d\n", pal, stimulus, quality, hit);
             fflush(stdout);
+            if (stimulus == LINES_ONLY) assert(quality > 90);
             assert(hit == (stimulus == PICTURE || stimulus == CLIPPED));
             assert(!fgets(row, sizeof row, f));
             fclose(f);

@@ -884,7 +884,11 @@ int main(int argc, char **argv) {
     if (file && !(g_file = fopen(file, "rb"))) { perror(file); return 1; }
     if (!file && radio_open() < 0) return 1;
     /* Pigeon supplies phase increments. Sparrow's amplitude AGC has no input here. */
-    if (phase_only()) { g_gain = 0; g_auto = 0; }
+    if (phase_only()) {
+        if (!g_auto && g_gain) fprintf(stderr, "G2 phase input has no calibrated gain. Ignoring -g.\n");
+        g_gain = 0;
+        g_auto = 0;
+    }
     const int fast = !file && g_auto && !fixed_flags;
     if (fast) g_gain = GAIN_FAST_START;
     if (!file && !phase_only()) radio_gain(g_gain);
