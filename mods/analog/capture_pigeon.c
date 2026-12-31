@@ -368,26 +368,6 @@ static int submit(unsigned i) {
     return queue_urb(R.fd, &R.urb[i], R.buf + (size_t)i * URB_SIZE);
 }
 
-/* Software gain: scale FM-S8 step values by a dB factor.
- * The die's BCM43456 AGC handles RF gain internally; this amplifies the
- * demodulated FM deviation so the NTSC decoder can lock at different signal
- * levels.  Gain 0 dB = passthrough; positive = amplify; negative = attenuate.
- * Uses a 16-entry table (0..15 dB in integer steps, finer would be wasteful
- * on 8-bit samples).  Values above 15 dB clamp. */
-static const int16_t gain_mul[16] = {
-    256, 287, 322, 362, 406, 456, 512, 574,
-    644, 723, 811, 910, 1021, 1146, 1285, 1442
-};
-static void apply_gain(const int8_t *in, int8_t *out, unsigned n, int db) {
-    if (db <= 0) { if (in != out) memcpy(out, in, n); return; }
-    const int idx = db > 15 ? 15 : db;
-    const int16_t m = gain_mul[idx];
-    for (unsigned i = 0; i < n; i++) {
-        int16_t v = (int16_t)((int16_t)in[i] * m) >> 8;
-        out[i] = (int8_t)(v > 127 ? 127 : v < -128 ? -128 : v);
-    }
-}
-
 /* One bounded decoder block of phase steps. */
 static void take(const int8_t *step, unsigned n) {
     const uint64_t t = now_us();
@@ -429,15 +409,13 @@ static void take(const int8_t *step, unsigned n) {
     f->u.h.peak = pk;
     R.carry = 0;
 
-    /* Apply software gain to step values before phase accumulation. */
-    int8_t gained[PHASE_BLOCK];
+    /* Phase accumulation — no gain applied to FM-S8 step values.
+     * Software gain on phase-difference samples corrupts sync-tip
+     * reconstruction (SYNC_DIFF_Q8 = -110 wraps at ~6 dB) and
+     * destroys NTSC field lock.  Gain belongs after FM-to-video
+     * decode, not before phase accumulation. */
     const int db = __atomic_load_n(&R.gain_db, __ATOMIC_ACQUIRE);
-    if (db > 0 && n <= PHASE_BLOCK) {
-        apply_gain(step, gained, n, db);
-        R.phase = pigeon_phase(R.phase, gained, ph, n);
-    } else {
-        R.phase = pigeon_phase(R.phase, step, ph, n);
-    }
+    R.phase = pigeon_phase(R.phase, step, ph, n);
 
     f->t_us = t;
     f->gain_epoch = R.gain_epoch; f->gain = db; f->led = pk > 30 ? 1 : 0;
