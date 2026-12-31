@@ -30,7 +30,7 @@
   },
   "platforms": {
     "zv902": "1.0.1600",
-    "zv900": "10.0.3915"
+    "zv900": ">=1.12.0"
   },
   "default": false,
   "maturity": "beta",
