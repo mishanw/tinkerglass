@@ -5,7 +5,7 @@
   "name": "Aircraft List",
   "version": "1.1.2",
   "summary": "Hide aircraft you don't fly from the goggles' Select Aircraft list.",
-  "description": "Each aircraft in the list has a switch (More → tinkerglass → Mods → Aircraft List); switch it off and the row is no longer shown. Only the list changes: the goggles still pair with and switch to every aircraft, from the remote controller too, and the aircraft the list marks as selected stays in it even when it is switched off (while Analog is on, ANALOG is the one marked; with every aircraft off, the selected one stays). Rows other mods add, like Analog's ANALOG, stay too. Changes apply the next time the list opens.",
+  "description": "Each aircraft in the list has a switch (More \u2192 tinkerglass \u2192 Mods \u2192 Aircraft List); switch it off and the row is no longer shown. Only the list changes: the goggles still pair with and switch to every aircraft, from the remote controller too, and the aircraft the list marks as selected stays in it even when it is switched off (while Analog is on, ANALOG is the one marked; with every aircraft off, the selected one stays). Rows other mods add, like Analog's ANALOG, stay too. Changes apply the next time the list opens.",
   "authors": [
     {
       "name": "Zuim"
@@ -13,7 +13,8 @@
   ],
   "license": "AGPL-3.0-or-later",
   "platforms": {
-    "zv902": "1.0.1600"
+    "zv902": "1.0.1600",
+    "zv900": "10.0.3915"
   },
   "maturity": "stable",
   "default": false,

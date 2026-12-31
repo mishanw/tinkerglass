@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The way in is from OpenDJI's sdr/s2_ap_bringup.py, Copyright (c) 2026 LAP87, MIT (LICENSE.OpenDJI).
+#ifndef TG_RECEIVER_LAYOUT
+#include "../gen/tg_analog_contract.h"
+#endif
+#if TG_RECEIVER_LAYOUT != 2
 #include "load.h"
 #include <dirent.h>
 #include <errno.h>
@@ -421,3 +425,4 @@ int radio_load(const char *path, const volatile int *stop) {
     }
     return stopped() ? -1 : radio_hooked() ? 0 : fail("the hook does not answer");
 }
+#endif

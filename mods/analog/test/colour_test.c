@@ -27,6 +27,7 @@ static double gauss(void) {
 /* Composite level in IRE at time t: sync, a burst of `burst` x 20 IRE peak, and a flat colour of
  * `chroma` x the burst's amplitude; in PAL, V changes its sign from line to line. */
 static double detail;          /* Hz: upright stripes in place of the colour */
+static int bar;                /* G2 row fixture uses a white alignment reference. */
 static double composite(double t, double burst, double chroma) {
     const double tf = fmod(t, FIELD), h = fmod(t, LINE), us = h * 1e6, wt = 2 * M_PI * FSC * t;
     if (tf < 3 * LINE) return fmod(tf, LINE / 2) < 27.1e-6 ? -40 : 0;
@@ -34,6 +35,7 @@ static double composite(double t, double burst, double chroma) {
     const double v = pal && ((long)(t / LINE) & 1) ? -1 : 1;
     if (us > 5.6 && us < 7.8) return pal ? 21.4 * burst * (-cos(wt) - v * sin(wt)) / sqrt(2) : -20 * burst * cos(wt);
     if (tf < 20 * LINE || us < 10.5 || us > 62) return 0;
+    if (bar && us > 45) return 100;
     if (detail > 0) return 45 + 20 * cos(2 * M_PI * detail * h);
     return 45 + 20 * burst * chroma * (cos(2.2) * cos(wt) - v * sin(2.2) * sin(wt));
 }

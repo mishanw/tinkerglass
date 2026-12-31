@@ -223,6 +223,10 @@ typedef struct {
     double   v_cand_at;         /*   ... where the last one was (line_ctr + fraction) */
     int      fly_mode;          /* the flywheel setting the state above was built with */
     float    vs_frac;           /* where in its line the last V-sync was detected (0..1 of a line) */
+#ifdef CVBS_ROW_SINK
+    void    *row_context;
+    void   (*row_sink)(void *ctx, unsigned y);
+#endif
 } fm_cvbs_demod_t;
 
 /* Initialize demodulator state for a given sample rate (e.g. 15360000 or 7680000). */

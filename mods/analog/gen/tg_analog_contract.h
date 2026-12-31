@@ -2,6 +2,11 @@
 #ifndef TG_ANALOG_CONTRACT_H
 #define TG_ANALOG_CONTRACT_H
 
+#define TG_RECEIVER_LAYOUT 1
+#define TG_RECEIVER_FIXED_MHZ 5658
+
+#define TG_PATH_PIGEON_STAGE "/data/tinkerglass/pigeon"
+
 #define TG_RECORD_DCIM "/mnt/media_rw/sdcard0/DCIM"
 #define TG_RECORD_PREFIX "DJI_"
 #define TG_RECORD_SUFFIX ".MOV"

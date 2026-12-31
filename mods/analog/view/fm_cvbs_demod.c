@@ -1390,7 +1390,12 @@ static void decode_scanline(fm_cvbs_demod_t *d, const int16_t *line, int avail, 
         pc.my = (int16_t)(q > 32767 ? 32767 : q);
     }
 #ifdef CVBS_OUT_YUV
-    const px_out_t row = { d->out_y[y], d->out_c[0][y], d->out_c[1][y] };
+#ifdef CVBS_ROW_SINK
+    const int dst = 0;
+#else
+    const int dst = y;
+#endif
+    const px_out_t row = { d->out_y[dst], d->out_c[0][dst], d->out_c[1][dst] };
 #else
     uint32_t *row = &d->fb[y * CVBS_OUT_W];
 #endif
@@ -1398,6 +1403,9 @@ static void decode_scanline(fm_cvbs_demod_t *d, const int16_t *line, int avail, 
     if (!use_chroma) {
         pixels_line(yb, &pc, 0, 0, 0, row);
         d->pal_prev_valid = 0;
+#ifdef CVBS_ROW_SINK
+        if (d->row_sink) d->row_sink(d->row_context, y);
+#endif
         return;
     }
 
@@ -1456,6 +1464,9 @@ static void decode_scanline(fm_cvbs_demod_t *d, const int16_t *line, int avail, 
     d->pal_prev_valid = 1;
 
     pixels_line(yb, &pc, dr, dg, db, row);
+#ifdef CVBS_ROW_SINK
+    if (d->row_sink) d->row_sink(d->row_context, y);
+#endif
 }
 
 /* ====================================================================================

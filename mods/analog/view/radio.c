@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#ifndef TG_RECEIVER_LAYOUT
+#include "../gen/tg_analog_contract.h"
+#endif
+#if TG_RECEIVER_LAYOUT != 2
 #include "radio.h"
 #include "tg_contract.h"
 #include <dirent.h>
@@ -554,3 +558,4 @@ void radio_close(void) {
     if (command(CMD_TUNE, PARK, NULL) < 0) fprintf(stderr, "radio: its search did not leave the channel\n");
     release();
 }
+#endif

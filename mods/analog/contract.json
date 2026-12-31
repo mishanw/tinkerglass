@@ -1,5 +1,18 @@
 {
   "$comment": "The analog mod's own values; docs/mods.md \"A mod's own contract\".",
+  "receiver": {
+    "$comment": "1 = Sparrow2 (G3, N3), 2 = Pigeon (G2). Guards which capture and radio files compile.",
+    "layout": {
+      "zv902": 1,
+      "zv300": 1,
+      "zv900": 2
+    },
+    "fixed_mhz": 5658
+  },
+  "path": {
+    "$comment": "G2 Pigeon die staging directory. Used by capture_pigeon.c for the NF readiness flag.",
+    "pigeon_stage": "/data/tinkerglass/pigeon"
+  },
   "record": {
     "$comment": "DJI's recordings (record.c, movtime.c): DJI_nnnn.MOV in DCIM's folders on the SD card, as DJI's media service names them. After a recording of ours stops, its files get frame times that add up to the time it took: they are looked for until settle_ms after the stop, and one of fewer than min_frames frames, or whose frames do not last the time between the presses within slack_ms for a whole number of fields (frames lost), is left as it is.",
     "dcim": "/mnt/media_rw/sdcard0/DCIM",
