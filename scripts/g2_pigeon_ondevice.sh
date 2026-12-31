@@ -516,7 +516,8 @@ else
 fi
 
 request_nf "$initial_nf" || exit 9
-die "busybox nohup /tmp/pigeon_iq_tx $HALVES </dev/null >/tmp/iq_tx.log 2>&1 & echo \$! >/tmp/iq.pid" || log "launch channel closed unexpectedly, checking PID"
+BUDGET="${TG_ANALOG_PIGEON_BUDGET:-6}"
+die "busybox nohup /tmp/pigeon_iq_tx $HALVES budget=$BUDGET </dev/null >/tmp/iq_tx.log 2>&1 & echo \$! >/tmp/iq.pid" || log "launch channel closed unexpectedly, checking PID"
 sleep 1
 check_sender || {
     log "Live sender executable not verified"

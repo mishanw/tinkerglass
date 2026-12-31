@@ -734,9 +734,8 @@ static void status(int mhz, int locking) {
     const int video = phase_only() ? video_phase_next(&vp, &sec, locking) : video_next(&v, &sec, locking);
     const int link = video_link(&sec, locking);
 #if TG_RECEIVER_LAYOUT == 2
-    /* Bench trace only. Cycle callbacks return buffers and do not prove visibility. */
-    const char *trace = getenv("TG_G2_TRACE");
-    if (trace && !strcmp(trace, "1")) {
+    /* Bench trace: always on for G2. Cycle callbacks return buffers and do not prove visibility. */
+    {
         screen_stats_t ds;
         screen_stats(&ds);
         fprintf(stderr, "g2_trace us=%llu mhz=%d fields=%u clear=%u total_lines=%u on_time_pct=%u noise_pct=%u acquiring=%d link=%d video=%d "
