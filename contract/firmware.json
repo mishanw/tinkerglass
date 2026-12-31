@@ -172,7 +172,7 @@
     },
     "zv900": {
       "name": "DJI Goggles 2",
-      "latest": "01.15.0000",
+      "latest": "01.12.0000",
       "install": "data",
       "$comment_install": "Goggles 2 has a data-only runtime: no /vendor writes or remounts and no boot.rc. Versions live under /data/tinkerglass with /data/tinkerglass/current as the current symlink; boot start uses the /cache/upgrade_test saved-command hook and a build-gated SELinux switch. Builds 10.00.81.84 (01.12.0000) and 10.00.81.98 (01.15.0000) have verified runtimes. USB mode and the control link are unavailable; core.hub serves the GFLY IMU.",
       "$comment_selinux": "Goggles 2 uses a 32-bit selinux_enforcing word instead of the selinux_state byte layout of Goggles 3; the build-scoped addresses live under g2.selinux.builds.",
