@@ -386,11 +386,11 @@ int tg_mod_init(const tg_host *host)
     if (fd >= 0) close(fd);
     buf[n > 0 ? n : 0] = 0;
     if (!build_ok(buf)) {
-        /* The offsets above are for this one build; on anything else the
-           pointer checks would fail anyway, but fail before patching. */
-        TG_LOG(H, TG_WARN, "off: needs fw %s (build %s)",
-               TG_RECEIVER_LAYOUT == 2 ? "01.15.0000" : "01.00.1600",
-               TG_RECEIVER_LAYOUT == 2 ? "39158" : "38460");
+#if TG_RECEIVER_LAYOUT == 2
+        TG_LOG(H, TG_WARN, "off: needs fw 01.15.0000 (build 39158)");
+#else
+        TG_LOG(H, TG_WARN, "off: needs fw 01.00.1600 (build 38460)");
+#endif
         return 0;
     }
 
