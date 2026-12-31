@@ -62,3 +62,17 @@ test("the zv900 header selects the data layout, data paths, G2 SELinux builds an
   assert.match(h, /^#define TG_G2_KEY_TOUCH_TAP_MS 1200$/m);
   assert.match(h, /^#define TG_G2_KEY_TOUCH_SWIPE_MS 2000$/m);
 });
+
+test("PC Display uses the platform frame layout without the Analog contract", { skip: process.platform === "win32" }, async () => {
+  const { execFileSync } = await import("node:child_process");
+  for (const platform of ["zv900", "zv902", "zv300"] as const) {
+    const macros = execFileSync("cc", ["-E", "-dM", "-x", "c", "-Imods/pcdisplay/bridge/gen", "-Idevice/lib/nanopb", "-"], {
+      cwd: root, encoding: "utf8", input: genHeader(platform) + '\n#include "mods/pcdisplay/bridge/hwdec.c"\n',
+    });
+    const names = ["LUMA_H", "UV_STRIDE", "UV_OFF", "UV_H", "PLANES"];
+    const actual = names.map(n => macros.match(new RegExp("^#define FRM_" + n + " (0x[0-9a-f]+)", "m"))?.[1]);
+    assert.deepEqual(actual, platform === "zv900"
+      ? ["0x48", "0x50", "0x54", "0x58", "0x80"]
+      : ["0x4c", "0x5c", "0x60", "0x68", "0xb0"]);
+  }
+});

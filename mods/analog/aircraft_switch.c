@@ -358,11 +358,15 @@ static void *worker(void *arg)
             ew_syms_t s;
             resolve(h, &s);
             if (install(&s)) {
+#if TG_RECEIVER_LAYOUT != 2
+                /* G2 menu compatibility does not establish the recorder, playback
+                 * or notification object layouts. Keep those paths independent. */
                 record_start(H);
                 playback_start(H, g_dir);
                 see_through_start(H);
                 clip_poll_start(H);
                 stock_ui_start(H);
+#endif
             }
             return NULL;
         }
@@ -394,12 +398,8 @@ int tg_mod_init(const tg_host *host)
         return 0;
     }
 
-    /* Hook into DJI's Embedded Wizard UI to suppress stock notifications
-     * ("connecting to Avata", "connection failed") and add the ANALOG menu row.
-     * G2 has the same EW framework as G3: all required symbols are present in
-     * libew_gls.so (verified from V01.15 dynsym dump, 2026-12-31).
-     * DuStatusMenuStatusMenuDataSource_onUavType is absent on G2 — the lazy
-     * dlsym in stock_ui.c handles this gracefully (title stays stock). */
+    /* The worker checks the menu layout before installation. The Tinker
+     * channel list must remain usable if the native row is unavailable. */
     pthread_t th;
     pthread_attr_t a;
     pthread_attr_init(&a);

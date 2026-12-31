@@ -268,7 +268,7 @@
     "order": 25,
     "glyph": "picture",
     "idle": "Off",
-    "hint": "In Select Aircraft, pick ANALOG",
+    "hint": "Open Analog FPV to select a channel",
     "card": true,
     "footer": "Analog",
     "pills": [
