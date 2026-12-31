@@ -31,7 +31,7 @@ fi
 DIE_PROBE="$STAGE/die_probe"
 PIGEON_ADB="$STAGE/pigeon_adb"
 PIGEON_IQ="$STAGE/pigeon_iq_tx"
-HALVES="${TG_ANALOG_PIGEON_HALVES:-120}"
+HALVES="${TG_ANALOG_PIGEON_HALVES:-600}"
 FREQ="${TG_ANALOG_PIGEON_MHZ:-5658}"
 
 log() { echo "[pigeon] $*"; }
@@ -196,7 +196,7 @@ for f in "$DIE_PROBE" "$NORMAL_IMG" "$STAGE/cp_volatile.img" "$INFO_IMG"; do
 done
 
 case "$HALVES" in ''|*[!0-9]*) exit 2;; esac
-[ "$HALVES" -ge 32 ] && [ "$HALVES" -le 300 ] || exit 2
+[ "$HALVES" -ge 32 ] && [ "$HALVES" -le 600 ] || exit 2
 [ -x "$PIGEON_ADB" ] && [ -s "$PIGEON_IQ" ] || exit 2
 
 # Bench mode attaches to an existing Linux die without resetting or loading LK.
