@@ -416,104 +416,13 @@ log "Sender verified, starting with halves=$HALVES"
 die 'mv /tmp/iq.new /tmp/pigeon_iq_tx && rm -f /tmp/tx.b64' || exit 8
 initial_nf=$((2284 + FREQ - 5470))
 
-# Apply full radio config via CMD_APPLY_CFG (command 9) before the stream starts.
-# This sets NF + BW + antenna + gain atomically and triggers the RTOS msg 0x1d
-# state machine. Without this, the DFE bandwidth may be left in whatever the
-# stock digital firmware used. BW 4 = 10 MHz (15.36 MSPS). Antenna 3 = both.
-# Gain 22 = default from HaloOS. The hook validates: NF in [0x0824,0x0AB2],
-# BW in {3,4,5}, antenna in {1,2,3}.
-#
-# GATING: CMD_APPLY_CFG requires (cfg0 & 0xFFFF) == 1 in the RTOS AMT RX
-# context. This field is set by the CP 0x12 parser during boot. If cfg0 != 1,
-# the command silently does nothing (mb[13] stays 0). We probe the context
-# first and try to prime cfg0 if needed. The context pointer lives at RTOS
-# address 0x101D6A74; the config struct is at ctx + 0x20F1C.
-MB_CMD=$((0x0F800000 + 2 * 4))
-MB3=$((0x0F800000 + 3 * 4))
-MB4=$((0x0F800000 + 4 * 4))
-MB18=$((0x0F800000 + 18 * 4))
-MB19=$((0x0F800000 + 19 * 4))
-MB13=$((0x0F800000 + 13 * 4))
-APPLY_NF=$(printf '0x%X' "$initial_nf")
-APPLY_BW=4
-APPLY_ANT=3
-APPLY_GAIN="${TG_ANALOG_PIGEON_GAIN:-22}"
-
-# Probe the RTOS AMT RX context via CMD_PEEK32 (command 1).
-# Read ctx pointer at 0x101D6A74, then cfg0 at ctx + 0x20F1C.
-peek32() {
-    die "
-      busybox devmem $(printf '0x%X' $MB3) 32 $1 && \
-      busybox devmem $(printf '0x%X' $MB4) 32 1 && \
-      busybox devmem $(printf '0x%X' $MB_CMD) 32 1
-    " || return 1
-    local i=0
-    while [ $i -lt 20 ]; do
-        local cmd_now
-        cmd_now=$(die "busybox devmem $(printf '0x%X' $MB_CMD) 32 2>/dev/null" | tr -d '\r') || return 1
-        [ "$cmd_now" = "0x00000000" ] && break
-        sleep 0.1; i=$((i+1))
-    done
-    die "busybox devmem 0x0F580000 32 2>/dev/null" | tr -d '\r'
-}
-
-probe_rtos_cfg() {
-    local ctx_raw
-    ctx_raw=$(peek32 0x101D6A74) || return 1
-    PROBE_CTX=$((ctx_raw))
-    if [ "$PROBE_CTX" -eq 0 ] 2>/dev/null; then
-        log "  RTOS AMT RX context pointer is NULL — CP may not be initialized"
-        return 2
-    fi
-    PROBE_CFG_ADDR=$(printf '0x%X' $((PROBE_CTX + 0x20F1C)))
-    local cfg0_raw
-    cfg0_raw=$(peek32 "$PROBE_CFG_ADDR") || return 1
-    local cfg0=$((cfg0_raw & 0xFFFF))
-    log "  RTOS probe: ctx=$ctx_raw cfg_addr=$PROBE_CFG_ADDR cfg0=$cfg0_raw (low16=$cfg0)"
-    echo "$cfg0"
-}
-
-send_apply_cfg() {
-    die "
-      busybox devmem $(printf '0x%X' $MB13) 32 0 && \
-      busybox devmem $(printf '0x%X' $MB3) 32 $APPLY_NF && \
-      busybox devmem $(printf '0x%X' $MB4) 32 $APPLY_BW && \
-      busybox devmem $(printf '0x%X' $MB18) 32 $APPLY_ANT && \
-      busybox devmem $(printf '0x%X' $MB19) 32 $APPLY_GAIN && \
-      busybox devmem $(printf '0x%X' $MB_CMD) 32 9
-    " || return 1
-    local i=0
-    while [ $i -lt 30 ]; do
-        local cmd_now
-        cmd_now=$(die "busybox devmem $(printf '0x%X' $MB_CMD) 32 2>/dev/null" | tr -d '\r') || break
-        [ "$cmd_now" = "0x00000000" ] && break
-        sleep 0.1; i=$((i+1))
-    done
-    local result
-    result=$(die "busybox devmem $(printf '0x%X' $MB13) 32 2>/dev/null" | tr -d '\r') || result=ERR
-    log "  CMD_APPLY_CFG: NF=$APPLY_NF BW=$APPLY_BW ant=$APPLY_ANT gain=$APPLY_GAIN -> mb13=$result"
-    [ "$result" = "0x00000001" ]
-}
-
-cfg0_val=$(probe_rtos_cfg 2>/dev/null) || cfg0_val=""
-if [ "$cfg0_val" = "1" ]; then
-    log "  RTOS cfg0=1 — CMD_APPLY_CFG should work"
-    send_apply_cfg || log "  WARNING: CMD_APPLY_CFG returned mb13!=1 despite cfg0=1"
-elif [ -n "$cfg0_val" ] && [ "$cfg0_val" != "1" ]; then
-    log "  RTOS cfg0=$cfg0_val (not 1) — trying to prime it"
-    if [ -n "$PROBE_CFG_ADDR" ]; then
-        die "busybox devmem $PROBE_CFG_ADDR 32 1" && {
-            log "  Primed cfg0=1 at $PROBE_CFG_ADDR"
-            sleep 0.5
-            send_apply_cfg || log "  WARNING: CMD_APPLY_CFG still failed after priming"
-        } || log "  WARNING: could not write cfg0 at $PROBE_CFG_ADDR"
-    else
-        log "  Cannot prime: probe did not find cfg_addr"
-    fi
-else
-    log "  RTOS probe failed — trying CMD_APPLY_CFG anyway"
-    send_apply_cfg || log "  WARNING: CMD_APPLY_CFG likely failed (cfg0 unknown)"
-fi
+# CMD_APPLY_CFG (command 9) is deliberately NOT used here. OpenDJI's bench
+# findings (findings/sdr/g2-pigeon-analog-rx-and-display.md) show that sending
+# the DSP RX-config message 0x1d in SEARCH mode switches the DFE to an
+# AMT-like bursty output with ~25% dead gaps, which breaks continuous video.
+# The stock CP handles BW, antenna and gain in its own SEARCH cycle. Only the
+# NF (tuning frequency) is set via CMD_SET_NF through the pigeon_iq_tx sender.
+log "  Skipping CMD_APPLY_CFG (breaks SEARCH continuous mode)"
 
 request_nf "$initial_nf" || exit 9
 BUDGET="${TG_ANALOG_PIGEON_BUDGET:-6}"
