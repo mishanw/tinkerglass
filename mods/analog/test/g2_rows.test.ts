@@ -50,3 +50,34 @@ test("Pigeon batch writer, fragmented PRW1, idle, stale picture and G2 scaler in
   const input = Buffer.concat(["ntsc", "pal"].map(kind => execFileSync(signal, [kind], { maxBuffer: limit })));
   execFileSync(exe, { input, timeout: 10000 });
 });
+
+test("PRW1 scan, queue, paced PAL/NTSC scaling, expiry, recovery and silence", () => {
+  const exe = join(dir, "player");
+  execFileSync("cc", ["-std=gnu11", "-O2", "-ffp-contract=off", "-DCVBS_OUT_YUV", "-DCVBS_ROW_SINK", "-DTG_RECEIVER_LAYOUT=2",
+    "test/g2_player_test.c", "pigeon/encoder.c", "pigeon/sender.c", "pigeon/receiver.c",
+    "pigeon/transport.c", "view/fm_cvbs_demod.c", "view/picture.c", "-lm", "-lpthread", "-o", exe], { cwd: root });
+  for (const [kind, height] of [["ntsc", "240"], ["pal", "288"], ["idle", "0"]] as const) {
+    const input = kind === "idle" ? Buffer.alloc(3840000) : execFileSync(signal, [kind], { maxBuffer: limit });
+    execFileSync(exe, [height], { input, timeout: 10000 });
+  }
+});
+
+test("line timing checks the next block independently and never counts a field", () => {
+  const exe = join(dir, "line-probe"), block = 3 * 23040;
+  execFileSync("cc", ["-std=c11", "-O2", "test/g2_line_probe.c", "-lm", "-o", exe], { cwd: root });
+  const probe = (input: Buffer) => execFileSync(exe, { input, encoding: "utf8", timeout: 10000 })
+    .trim().split("\n").slice(1).map(row => row.split(","));
+  for (const kind of ["ntsc", "pal"]) {
+    const input = execFileSync(signal, [kind], { maxBuffer: limit });
+    const rows = probe(input);
+    assert.equal(rows.length, 2 * Math.floor(input.length / (2 * block)));
+    for (const [i, [offset, standard, , , , held]] of rows.entries()) {
+      assert.equal(Number(offset), Math.floor(i / 2) * 2 * block);
+      assert.ok(standard === kind ? Number(held) > .6 : Number(held) < .25);
+    }
+    const one = Buffer.concat([input.subarray(0, block), Buffer.alloc(block)]);
+    const result = probe(one).find(row => row[1] === kind)!;
+    assert.ok(Number(result[4]) > .6 && Math.abs(Number(result[5])) < 1e-8);
+  }
+  assert.throws(() => probe(Buffer.alloc(2 * block - 1)));
+});
