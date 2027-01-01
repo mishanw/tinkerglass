@@ -355,19 +355,22 @@ static void *worker(void *arg)
         void *h = dlopen("libew_gls.so", RTLD_NOW | RTLD_NOLOAD);
         if (!h) h = dlopen("/system/lib64/libew_gls.so", RTLD_NOW | RTLD_NOLOAD);
         if (h) {
+#if TG_RECEIVER_LAYOUT == 2
+            /* G2 (V01.15): the EW vtable layout differs and the EXPORT
+             * wrappers in stock_ui.c are compiled out, so skip the aircraft-
+             * switch menu hook entirely.  Analog is activated by command. */
+            NOTE(TG_INFO, "G2: aircraft switch hook skipped (activate by command)");
+#else
             ew_syms_t s;
             resolve(h, &s);
             if (install(&s)) {
-#if TG_RECEIVER_LAYOUT != 2
-                /* G2 menu compatibility does not establish the recorder, playback
-                 * or notification object layouts. Keep those paths independent. */
                 record_start(H);
                 playback_start(H, g_dir);
                 see_through_start(H);
                 clip_poll_start(H);
-#endif
                 stock_ui_start(H);
             }
+#endif
             return NULL;
         }
         usleep(250 * 1000);

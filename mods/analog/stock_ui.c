@@ -50,6 +50,17 @@
     static ret (*real)(__VA_ARGS__); \
     if (!real) real = (ret (*)(__VA_ARGS__))dlsym(RTLD_NEXT, name)
 
+/* Goggles 2 (V01.15) has different EW symbol names and object layouts.
+ * The EXPORT wrappers shadow stock functions via LD_PRELOAD and can
+ * crash the UI if the real symbol is not found (CoreRoot returns 0
+ * every frame) or the object layout differs.  On G2 every wrapper
+ * becomes static (compiled but not exported), so LD_PRELOAD does not
+ * shadow anything and the stock DJI UI runs unmodified. */
+#if TG_RECEIVER_LAYOUT == 2
+#undef EXPORT
+#define EXPORT static __attribute__((unused))
+#endif
+
 /* MxNotificationNotification */
 #define LINE_CAPTION 0x48        /* for the line */
 #define NOTE_CAPTION 0x58       /* for the message box */
