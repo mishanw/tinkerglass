@@ -44,7 +44,9 @@ typedef struct { int mhz, gain, tried, candidate; double level; } spot_t;
  * windows so that a short remnant of the last channel cannot win. */
 static int phase_video(int mhz, const volatile int *stop, double *score) {
     static fm_cvbs_demod_t demod;
-    const unsigned settle = RADIO_RATE / 1000 * 30, window = RADIO_RATE / 1000 * 40;
+    /* After acknowledgment allow for eight queued 92160-byte sender
+     * batches plus 32 host transfers of 15360 bytes (80 ms in total). */
+    const unsigned settle = RADIO_RATE / 1000 * 90, window = RADIO_RATE / 1000 * 40;
     if (radio_tune(mhz) < 0 || radio_start(RADIO_ALL, RADIO_FLAGS) < 0) return -1;
     fm_cvbs_init(&demod, RADIO_RATE, 1);
     unsigned samples = 0, fields = 0, skipped = 0, lost = 0, empty = 0;

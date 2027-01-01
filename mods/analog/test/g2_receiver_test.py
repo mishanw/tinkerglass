@@ -123,6 +123,62 @@ log() { echo "$*"; }
     run(*live, FAKE_PID="bad", ok=False, **env)
     run(*live, FAKE_PATH="/tmp/pigeon_iq_tx (deleted)", ok=False, **env)
     run(*live, FAKE_EXE=str(cp), ok=False, **env)
+    # The real sender polls once per chunk. Drain until the latest reply
+    # agrees with the request. File delivery alone never qualifies.
+    verify = ondevice[ondevice.index("nf_applied()"):ondevice.index("# This command must never")]
+    fixture = r"""set -eu
+STAGE="$FIXTURE/stage"
+log() { echo "$*"; }
+sleep() { echo waited >> "$FIXTURE/clock"; }
+die() {
+    if [ -n "${LATE:-}" ] && [ ! -e "$FIXTURE/clock" ]; then echo old; return; fi
+    printf '%s\n' "$REPLIES" | grep set_nf | tail -n 1
+}
+""" + verify + "exit 91"
+    check = ("bash", "-c", fixture, "fixture", "--verify-nf", "2472")
+    good = "[pigeon_iq_tx] set_nf=2472 faults=0 mb9=2472"
+    req = stage/"pigeon_nf.req"
+    req.write_text("2472\n")
+    assert "acknowledged" in run(*check, REPLIES=good, LATE="1", **env)
+    assert (root/"clock").read_text() == "waited\n"
+    for bad in ("", good.replace("2472", "2616"), good.replace("faults=0", "faults=1"),
+                good.replace("mb9=2472", "mb9=2616"), good+"\n[pigeon_iq_tx] set_nf timeout"):
+        run(*check, REPLIES=bad, ok=False, **env)
+    req.write_text("2616\n")
+    run(*check, REPLIES=good, ok=False, **env)
+    # Standalone bench checks use only the fixture transport, even for ADB
+    # startup. A single old trace or a repeated timestamp cannot pass.
+    for name in ("g2_bench_run.sh", "g2_bench_monitor.sh"):
+        shutil.copyfile(SOURCE/name, s/name)
+    write_exe(root/"sleep", ":")
+    write_exe(root/"bench-adb", r'''
+case "$1" in
+    kill-server|start-server) exit 0 ;;
+    get-serialno) echo fixture; exit 0 ;;
+esac
+[ "$1" = -s ] && [ "$2" = fixture ] || exit 90
+shift 2
+case "$2" in
+    *"g2_trace us="*)
+        [ "${MODEL:-e3t_zv900}" = e3t_zv900 ] || exit 1
+        echo G2
+        echo . >> "$FIXTURE/ticks"
+        t=$(wc -l < "$FIXTURE/ticks")
+        echo "g2_trace us=${FIXED:-$((t*1000000))} mhz=${MHZ:-5658} acquiring=0 fields=0 video=0 vertical=0 samples=4000000 discarded=${DROP:-0}"
+        ;;
+    *"pidof tgd"*) echo requested ;;
+    *"cat /data/tinkerglass/data/analog/analog.status"*) printf 'state=viewing\nfreq_mhz=5658\n' ;;
+    *) exec "$FIXTURE/adb" "$@" ;;
+esac
+''')
+    settings = dict(env, ADB=str(root/"bench-adb"), TG_BENCH_ONCE="1",
+                    TG_ANALOG_FREQ="5658", REPLY="PIGEON_SENDER_MATCH")
+    bench = ("bash", str(s/"g2_bench_run.sh"))
+    assert "us=2000000" in run(*bench, **settings)
+    run(*bench, MODEL="e3t_zv902", ok=False, **settings)
+    monitor = ("bash", str(s/"g2_bench_monitor.sh"))
+    for bad in ({"FIXED":"100"}, {"MHZ":"5802"}, {"DROP":"4000000"}):
+        run(*monitor, ok=False, **bad, **settings)
     (stage/"cp_volatile.img").write_bytes(b"other")
     run(*live, ok=False, **env)
     run(*cmd, "--verify", ok=False, **env)

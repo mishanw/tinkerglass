@@ -146,6 +146,11 @@ static void finish(pid_t p) {
 }
 
 static int64_t status_age(int64_t since) {      /* ms since the child wrote it, or since it started */
+#if TG_RECEIVER_LAYOUT == 2
+    /* A cold tune may include stopping the stock agent, draining a
+     * receiver chunk and checking the reply before the first status. */
+    if (mono_ms() - since < SERVICE_MS(12000)) return 0;
+#endif
     struct stat st;
     struct timespec now;
     if (stat(F.status, &st) != 0) return mono_ms() - since;

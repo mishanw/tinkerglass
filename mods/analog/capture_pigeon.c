@@ -58,6 +58,7 @@ static struct {
     uint8_t *buf;
     radio_frame_t *ring; unsigned wr, rd;
     pthread_t th; int running;
+    int pending_nf, draining;           /* drain old data until the sender acknowledges */
     int stop;                           /* atomic */
     pthread_mutex_t mu; pthread_cond_t cv;
     radio_stats_t st;
@@ -67,7 +68,6 @@ static struct {
     pigeon_history_t history;
     uint64_t report_us;
     unsigned stale, delivered;
-    uint32_t pos, run, carry;           /* radio_frame_t's, as in radio.c */
     uint16_t seq;
     uint8_t phase;
 } R = { .fd = -1, .mu = PTHREAD_MUTEX_INITIALIZER };
@@ -230,10 +230,10 @@ static int pigeon_on_usb(void) {
     return found;
 }
 
-enum pigeon_action { START_RECEIVER, VERIFY_RECEIVER, TUNE_RECEIVER, RESTORE_STOCK, FORCE_SHIFT };
+enum pigeon_action { START_RECEIVER, VERIFY_RECEIVER, TUNE_RECEIVER, RESTORE_STOCK, VERIFY_NF };
 static int run_pigeon(enum pigeon_action action, int nf) {
-    static const char *const args[] = { NULL, "--verify-running", "--tune", "--restore", "--force-shift" };
-    static const char *const names[] = { "starting Pigeon", "verifying sender", "requesting Pigeon NF", "returning to DJI", "setting shift tier" };
+    static const char *const args[] = { NULL, "--verify-running", "--tune", "--restore", "--verify-nf" };
+    static const char *const names[] = { "starting Pigeon", "verifying sender", "requesting Pigeon NF", "returning to DJI", "checking sender NF" };
     if (!is_path_tmpfs(PIGEON_STAGE)) {
         fprintf(stderr, "radio: missing dedicated Pigeon RAM stage\n");
         return -1;
@@ -317,12 +317,14 @@ int radio_park(int wait_ms, const volatile int *stop) { (void)wait_ms; (void)sto
 int radio_tune(int mhz) {
     const int nf = pigeon_nf(mhz);
     if (!nf || R.running) return -1;
+    R.pending_nf = 0;
     if (access(PIGEON_STAGE "/pigeon_nf.ready", F_OK) == 0) {
         fprintf(stderr, "radio: request %d MHz (NF %d), awaiting video sync\n", mhz, nf); fflush(stderr);
         unsigned iface = IFACE;
         if (R.fd >= 0) { ioctl(R.fd, USBDEVFS_RELEASEINTERFACE, &iface); close(R.fd); R.fd = -1; }
         const int rc = run_pigeon(TUNE_RECEIVER, nf);
         if (rc != 0) return -1;
+        R.pending_nf = nf;
         const char *why;
         R.fd = attach(&why);
         if (R.fd < 0) { fprintf(stderr, "radio: reattach after tune failed: %s\n", why); fflush(stderr); return -1; }
@@ -369,24 +371,26 @@ static int submit(unsigned i) {
 /* One bounded decoder block of phase steps. */
 static void take(const int8_t *step, unsigned n) {
     const uint64_t t = now_us();
-    const uint32_t lost = pigeon_missing(&R.clock, t, n);
     const int stale = pigeon_repeated(&R.history, step, n);
-    R.delivered += n;
-    if (stale) R.stale += n;
-    if (t - R.report_us >= 1000000) {
-        fprintf(stderr, "radio: Pigeon %llu kB/s, repeated blocks %u/%u samples, phase only\n",
-                (unsigned long long)R.delivered * 1000 / (t - R.report_us), R.stale, R.delivered);
-        R.report_us = t;
-        R.stale = R.delivered = 0;
-    }
     pthread_mutex_lock(&R.mu);
     const int full = R.wr - R.rd >= RING;
     R.st.frames++;
     if (full) R.st.overruns++;
-    R.st.ring_lost += lost + (stale ? n : 0); R.st.packed += n;
+    if (full || stale) R.st.ring_lost += n;
+    R.st.packed += n;
     pthread_mutex_unlock(&R.mu);
-    R.pos += lost;
-    if (full || stale) { R.carry += lost + n; R.pos += n; return; }
+    const uint32_t lost = pigeon_account(&R.clock, t, n, full || stale);
+    R.delivered += n;
+    if (stale) R.stale += n;
+    if (t - R.report_us >= 1000000) {
+        fprintf(stderr, "radio: Pigeon %llu kB/s, repeated blocks %u/%u samples, phase only, max_idle_us=%llu overrun_total=%llu\n",
+                (unsigned long long)R.delivered * 1000 / (t - R.report_us), R.stale, R.delivered,
+                (unsigned long long)R.clock.max_idle_us, (unsigned long long)R.st.overruns);
+        R.report_us = t;
+        R.clock.max_idle_us = 0;
+        R.stale = R.delivered = 0;
+    }
+    if (full || stale) return;
 
     radio_frame_t *f = &R.ring[R.wr % RING];
     uint8_t *ph = f->u.bytes + sizeof f->u.h;
@@ -395,8 +399,7 @@ static void take(const int8_t *step, unsigned n) {
     f->u.h.seq = R.seq++;
     f->u.h.fmt = IQP_FMT_PHASE8;
     f->u.h.n = (uint16_t)n;
-    f->u.h.lost = lost + R.carry;
-    R.carry = 0;
+    f->u.h.lost = lost;
 
     /* Preserve signed phase increments including reconstructed sync tips.
      * The legacy peak and gain-follow indicators require amplitude samples. */
@@ -404,7 +407,6 @@ static void take(const int8_t *step, unsigned n) {
 
     f->t_us = t;
     f->gain_epoch = 0; f->gain = 0; f->led = 0;
-    R.pos += n;
     pthread_mutex_lock(&R.mu);
     R.wr++;
     pthread_cond_signal(&R.cv);
@@ -466,7 +468,9 @@ static void *reader(void *arg) {
             fprintf(stderr, "radio: bulk completion order=%d status=%d\n", u == &R.urb[head], u ? u->status : -1);
             broke = 1; continue;
         }
-        if (u->actual_length > 0) {
+        if (u->actual_length > 0 && __atomic_load_n(&R.draining, __ATOMIC_ACQUIRE)) {
+            R.report_us = last = now_us();
+        } else if (u->actual_length > 0) {
             unsigned n = (unsigned)u->actual_length;
             unsigned prior = R.probe.kind ? 0 : R.probe.size;
             int kind = pr_identify(&R.probe, u->buffer, n);
@@ -506,7 +510,7 @@ static void *reader(void *arg) {
 int radio_start(int antennas, uint32_t flags) {
     (void)antennas; (void)flags;        /* one antenna; nothing of the Sparrow2 stream's to choose */
     __atomic_store_n(&R.stop, 0, __ATOMIC_RELEASE);
-    R.wr = R.rd = 0; R.pos = R.carry = 0; R.run++; R.phase = 0;
+    R.wr = R.rd = 0; R.phase = 0;
     memset(&R.probe, 0, sizeof R.probe);
     __atomic_store_n(&R.format, PR_PENDING, __ATOMIC_RELEASE);
     memset(&R.clock, 0, sizeof R.clock);
@@ -514,8 +518,19 @@ int radio_start(int antennas, uint32_t flags) {
     R.report_us = now_us();
     R.stale = R.delivered = 0;
     memset(&R.st, 0, sizeof R.st);
+    __atomic_store_n(&R.draining, R.pending_nf != 0, __ATOMIC_RELEASE);
     if (pthread_create(&R.th, NULL, reader, NULL) != 0) return -1;
     R.running = 1;
+    /* The sender only checks NF between chunks. Without a USB consumer its
+     * writer can block before reaching the next check. Never score that data. */
+    if (R.pending_nf) {
+        if (run_pigeon(VERIFY_NF, R.pending_nf) != 0) {
+            radio_stop();
+            return -1;
+        }
+        R.pending_nf = 0;
+        __atomic_store_n(&R.draining, 0, __ATOMIC_RELEASE);
+    }
     return 0;
 }
 
@@ -540,13 +555,10 @@ void radio_done(void) {
 
 void radio_direct(void (*take_frame)(radio_frame_t *)) { (void)take_frame; }     /* never: radio_small() is 0 */
 int radio_small(void) { return 0; }
-void radio_gain(int db) {
-    int tier = 3 + db / 3;
-    if (tier < -4) tier = -4;
-    if (tier > 8) tier = 8;
-    run_pigeon(FORCE_SHIFT, tier);
-}
-void radio_gain_again(int db) { radio_gain(db); }
+/* Digital IQ normalization is automatic on the die. FM-S8 supplies no
+ * amplitude on which to base a calibrated gain change. */
+void radio_gain(int db) { (void)db; }
+void radio_gain_again(int db) { (void)db; }
 void radio_fields(uint32_t run, uint32_t at, uint32_t len16) { (void)run; (void)at; (void)len16; }
 void radio_stats(radio_stats_t *s) { pthread_mutex_lock(&R.mu); *s = R.st; pthread_mutex_unlock(&R.mu); }
 
@@ -558,7 +570,6 @@ void radio_stop(void) {
 }
 
 void radio_close(void) {
-    if (R.fd < 0) return;
     radio_stop();
     release();
 }

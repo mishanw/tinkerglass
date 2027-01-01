@@ -16,6 +16,11 @@ done
 
 adb_sh() { adb -s "$SERIAL" shell "$@"; }
 
+if [ "$(adb_sh 'getprop ro.product.device' | tr -d '\r')" != e3t_zv900 ]; then
+    echo "Expected G2. Stopping." >&2
+    exit 1
+fi
+
 echo "=== G2 Bench Diagnostic $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
 
 echo ""
@@ -57,45 +62,16 @@ adb_sh '
 ' 2>&1
 
 echo ""
-echo "--- 6. Pigeon die processes ---"
+echo "--- 6. Requested tuning code and recent sender replies ---"
 adb_sh '
-  if [ -x /data/tinkerglass/pigeon/pigeon_adb ]; then
-    /data/tinkerglass/pigeon/pigeon_adb -c "ps -A" 2>/dev/null | grep -E "pigeon_iq|iq_tx|sdrs" | head -5
-    echo "pigeon_nf on die:"
-    /data/tinkerglass/pigeon/pigeon_adb -c "cat /tmp/pigeon_nf 2>/dev/null" 2>/dev/null
-    echo "iq_tx log:"
-    /data/tinkerglass/pigeon/pigeon_adb -c "cat /tmp/iq_tx.log 2>/dev/null | tail -10" 2>/dev/null
-  else
-    echo "pigeon_adb not staged"
-  fi
+  cat /data/tinkerglass/pigeon/pigeon_nf.req 2>/dev/null
+  grep -E "acknowledged NF|mailbox accepted|No matching sender reply" /data/tinkerglass/run/analog/service.log | tail -5
 ' 2>&1
 
 echo ""
-echo "--- 7. Pigeon mailbox state ---"
+echo "--- 7. Recent G2 sample and decoder counters ---"
 adb_sh '
-  if ! command -v busybox >/dev/null 2>&1; then
-    echo "busybox not found on host"
-    exit 0
-  fi
-  MB=0x0F800000
-  mb1=$(busybox devmem $((MB + 1*4)) 32 2>/dev/null) || { echo "devmem failed (need root)"; exit 0; }
-  echo "mb[1] magic = $mb1 (expect 0x50494732)"
-  echo "mb[2] cmd   = $(busybox devmem $((MB + 2*4)) 32 2>/dev/null)"
-  echo "mb[3] param = $(busybox devmem $((MB + 3*4)) 32 2>/dev/null)"
-  echo "mb[4] param = $(busybox devmem $((MB + 4*4)) 32 2>/dev/null)"
-  echo "mb[5] faults= $(busybox devmem $((MB + 5*4)) 32 2>/dev/null)"
-  echo "mb[8] seq   = $(busybox devmem $((MB + 8*4)) 32 2>/dev/null)"
-  echo "mb[9] nf    = $(busybox devmem $((MB + 9*4)) 32 2>/dev/null)"
-  echo "mb[10] sh   = $(busybox devmem $((MB + 10*4)) 32 2>/dev/null)"
-  echo "mb[11] pk   = $(busybox devmem $((MB + 11*4)) 32 2>/dev/null)"
-  echo "mb[12]      = $(busybox devmem $((MB + 12*4)) 32 2>/dev/null)"
-  echo "mb[13] cfg  = $(busybox devmem $((MB + 13*4)) 32 2>/dev/null)"
-  echo "mb[18] ant  = $(busybox devmem $((MB + 18*4)) 32 2>/dev/null)"
-  echo "mb[19] gain = $(busybox devmem $((MB + 19*4)) 32 2>/dev/null)"
-  echo "mb[20]      = $(busybox devmem $((MB + 20*4)) 32 2>/dev/null)"
-  echo "mb[25] budg = $(busybox devmem $((MB + 25*4)) 32 2>/dev/null)"
-  echo "mb[26] fsh  = $(busybox devmem $((MB + 26*4)) 32 2>/dev/null)"
-  echo "mb[27] fsent= $(busybox devmem $((MB + 27*4)) 32 2>/dev/null)"
+  grep -E "g2_trace us=|radio: Pigeon .*kB/s" /data/tinkerglass/run/analog/service.log | tail -10
 ' 2>&1
 
 echo ""
@@ -131,51 +107,4 @@ echo "--- 10. TG log (last 15) ---"
 adb_sh 'tail -15 /data/tinkerglass/log/tinkerglass.log 2>/dev/null' 2>&1
 
 echo ""
-echo "--- 11. Mailbox live stream check (5s) ---"
-adb_sh '
-  MB=0x0F800000
-  seq1=$(busybox devmem $((MB + 8*4)) 32 2>/dev/null)
-  pk1=$(busybox devmem $((MB + 11*4)) 32 2>/dev/null)
-  nf1=$(busybox devmem $((MB + 9*4)) 32 2>/dev/null)
-  sleep 5
-  seq2=$(busybox devmem $((MB + 8*4)) 32 2>/dev/null)
-  pk2=$(busybox devmem $((MB + 11*4)) 32 2>/dev/null)
-  nf2=$(busybox devmem $((MB + 9*4)) 32 2>/dev/null)
-  echo "5s delta: seq $seq1 -> $seq2, pk $pk1 -> $pk2, nf $nf1 -> $nf2"
-  if [ "$seq1" = "$seq2" ]; then
-    echo "WARNING: sequence not advancing — hook may not be active"
-  else
-    echo "Stream is active"
-  fi
-' 2>&1
-
-echo ""
-echo "--- 12. RTOS context probe ---"
-adb_sh '
-  MB=0x0F800000
-  MB_CMD=$((MB + 2*4))
-  MB3=$((MB + 3*4))
-  MB4=$((MB + 4*4))
-  peek32() {
-    busybox devmem $MB3 32 $1 2>/dev/null
-    busybox devmem $MB4 32 1 2>/dev/null
-    busybox devmem $MB_CMD 32 1 2>/dev/null
-    local i=0
-    while [ $i -lt 20 ]; do
-      cmd=$(busybox devmem $MB_CMD 32 2>/dev/null)
-      [ "$cmd" = "0x00000000" ] && break
-      sleep 0.1; i=$((i+1))
-    done
-    busybox devmem 0x0F580000 32 2>/dev/null
-  }
-  ctx=$(peek32 0x101D6A74)
-  echo "RTOS AMT RX context ptr = $ctx"
-  if [ -n "$ctx" ] && [ "$ctx" != "0x00000000" ]; then
-    cfg_addr=$(printf "0x%X" $(($ctx + 0x20F1C)))
-    cfg0=$(peek32 "$cfg_addr")
-    echo "cfg0 at $cfg_addr = $cfg0"
-  fi
-' 2>&1
-
-echo ""
-echo "=== Diagnostic complete ==="
+echo "=== Diagnostic complete. Log snapshots alone do not prove a live picture. ==="

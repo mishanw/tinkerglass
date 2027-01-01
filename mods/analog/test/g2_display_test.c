@@ -68,9 +68,10 @@ int main(void) {
     assert(video_acquiring(0,0,1000000) && !video_acquiring(0,60,0));
     video_t v = {0};
     video_second_t q = {.fields=60,.clear=0,.noise=8,.syncs=260,.on_time=98};
-    assert(!video_phase_next(&v,&q,0) && video_phase_next(&v,&q,0));
+    assert(!video_phase_next(&v,&q,0,0) && !video_phase_next(&v,&q,0,0));
+    assert(!video_phase_next(&v,&q,0,1) && video_phase_next(&v,&q,0,1));
     q = (video_second_t){0};
-    assert(video_phase_next(&v,&q,0) && !video_phase_next(&v,&q,0));
+    assert(video_phase_next(&v,&q,0,1) && !video_phase_next(&v,&q,0,1));
     int8_t raw[5120]; uint8_t out[5120];
     for (unsigned i=0;i<sizeof raw;i++) raw[i]=(int8_t)(i*149);
     for (unsigned n=0;n<=sizeof raw;n++) {

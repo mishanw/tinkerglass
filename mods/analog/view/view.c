@@ -731,18 +731,24 @@ static void status(int mhz, int locking) {
     const unsigned all = D.line_ctr - line_ctr, kept = all ? (D.hsync_on_time - on_time) * 100 / all : 0;
     jumps = g_jumps; steps = g_steps; lines = g_lines; line_ctr = D.line_ctr; on_time = D.hsync_on_time;
     const video_second_t sec = { .fields = n, .clear = ok, .noise = pct, .syncs = l, .on_time = kept };
-    const int video = phase_only() ? video_phase_next(&vp, &sec, locking) : video_next(&v, &sec, locking);
-    const int link = video_link(&sec, locking);
+    const int video = phase_only() ? video_phase_next(&vp, &sec, locking, D.v_locked) : video_next(&v, &sec, locking);
+    const int link = (!phase_only() || (D.v_locked && n)) && video_link(&sec, locking);
 #if TG_RECEIVER_LAYOUT == 2
     /* Bench trace: always on for G2. Cycle callbacks return buffers and do not prove visibility. */
     {
         screen_stats_t ds;
         screen_stats(&ds);
+        static uint64_t last_packed, last_lost;
+        radio_stats_t rs = {0};
+        if (!g_file) radio_stats(&rs);
         fprintf(stderr, "g2_trace us=%llu mhz=%d fields=%u clear=%u total_lines=%u on_time_pct=%u noise_pct=%u acquiring=%d link=%d video=%d "
                         "attempt_total=%u accepted_total=%u recycled_total=%u inferred_drop_total=%u "
-                        "push_error_total=%u mem_sync_error_total=%u\n",
+                        "push_error_total=%u mem_sync_error_total=%u vertical=%d samples=%llu discarded=%llu overruns=%u\n",
                 (unsigned long long)now_us(), mhz, n, ok, all, kept, pct, locking, link, video,
-                ds.pushed, ds.accepted, ds.shown, ds.dropped, ds.errors, ds.sync_errors);
+                ds.pushed, ds.accepted, ds.shown, ds.dropped, ds.errors, ds.sync_errors, D.v_locked,
+                (unsigned long long)(rs.packed - last_packed), (unsigned long long)(rs.ring_lost - last_lost), rs.overruns);
+        last_packed = rs.packed;
+        last_lost = rs.ring_lost;
     }
 #endif
     const int battery = hud_battery_known();

@@ -8,8 +8,10 @@
 #define TG_RECEIVER_LAYOUT 2
 #include "../view/scan.c"
 #include "../view/pigeon_stream.h"
-static enum { PICTURE, CLIPPED, CARRIER, NOISE, SHORT, LINES_ONLY, DEAF, RECORDING } stimulus;
+static enum { PICTURE, CLIPPED, CARRIER, NOISE, SHORT, LINES_ONLY, DROPPED, DEAF, RECORDING } stimulus;
 static radio_frame_t frame;
+static pigeon_clock_t arrival;
+static unsigned blocks, kbps = 4000;
 static uint32_t pos;
 static double angle;
 static int tuned, starts, stops, pending;
@@ -20,6 +22,8 @@ void radio_close(void) { assert(starts == stops && !pending); }
 int radio_tune(int mhz) { tuned = mhz; return mhz == 5658 && stimulus != DEAF ? 0 : -1; }
 int radio_start(int antennas, uint32_t flags) {
     assert(tuned == 5658 && antennas == RADIO_ALL && flags == RADIO_FLAGS);
+    arrival = (pigeon_clock_t){0};
+    blocks = 0;
     pos = 0; angle = 0; phase = 0; starts++;
     return 0;
 }
@@ -36,11 +40,17 @@ radio_frame_t *radio_next(int timeout_ms) {
         if (stimulus == CLIPPED && value < -30) step = -110 * 2 * M_PI / 256;
         if (stimulus == LINES_ONLY) step = fmod(pos / FS, LINE) < 4.7e-6 ? -1.2 : 0;
         if (stimulus == CARRIER) step = .2;
-        if (stimulus == NOISE || (stimulus == SHORT && pos > FS * .07)) step = gauss() * 2;
+        if (stimulus == NOISE || (stimulus == SHORT && pos > FS * .11)) step = gauss() * 2;
         int before = (int)lround(angle);
         angle += step * 256 / (2 * M_PI);
         steps[i] = (int8_t)((int)lround(angle) - before);
     }
+    /* The sender batches four halves. Exercise the same loss accounting
+     * with 6 ms of waveform delivered every 23.04 ms. */
+    uint64_t t = 1000000ull + (blocks++ / 18 + 1) * 92160ull * 1000 / kbps;
+    if (stimulus == DROPPED && blocks == 300)
+        pigeon_account(&arrival, t, RADIO_RATE / 20, 1);
+    frame.u.h.lost = pigeon_account(&arrival, t, sizeof steps, 0);
     frame.u.h.n = sizeof steps;
     frame.u.h.fmt = IQP_FMT_PHASE8;
     frame.u.h.peak = 127;  /* identical even for noise */
@@ -69,6 +79,18 @@ int main(int argc, char **argv) {
             fclose(f);
         }
     }
+    assert(arrival.max_idle_us == 23040);
+    double score = 0;
+    pal = 0;
+    stimulus = DROPPED;
+    assert(phase_video(5658, &stop, &score) == -1);
+    assert(pigeon_account(&arrival, 2000000, 5120, 1) == 0);
+    assert(pigeon_account(&arrival, 2000000, 2048, 1) == 0);
+    assert(pigeon_account(&arrival, 2000000, 5120, 0) == 7168);
+    assert(pigeon_account(&arrival, 2000000, 5120, 0) == 0);
+    kbps = 15360;
+    stimulus = PICTURE;
+    assert(phase_video(5658, &stop, &score) == 1 && arrival.max_idle_us == 6000);
     stimulus = DEAF;
     assert(scan(argv[1], 0, &stop) == -2);
     stop = 1;

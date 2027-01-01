@@ -69,7 +69,7 @@ if [ "${1:-}" = "--restore" ]; then
     log "Stock radio did not return within 25 seconds"
     exit 10
 fi
-case "${1:-}" in ""|--sender-only|--tune|--verify-running) ;; *) exit 2 ;; esac
+case "${1:-}" in ""|--sender-only|--tune|--verify-nf|--verify-running) ;; *) exit 2 ;; esac
 
 grep -q "^tmpfs $STAGE tmpfs " /proc/mounts || { log "RAM stage missing"; exit 11; }
 
@@ -125,22 +125,29 @@ request_nf() {
 # The new sender applies the initial NF before the first USB write and
 # truncates its log at launch. File readback alone says nothing about the
 # mailbox. Check the most recent reply, including timeout and fault reports.
-initial_nf_applied() {
+nf_applied() {
     requested=$1
     reply=$(die 'busybox grep set_nf /tmp/iq_tx.log | busybox tail -n 1' | tr -d '\r') || return 1
     [ "$reply" = "[pigeon_iq_tx] set_nf=$requested faults=0 mb9=$requested" ]
 }
 
-# Adjust the IQ8 shift tier on a running stream (no reset, no reconnect).
-if [ "${1:-}" = "--force-shift" ]; then
+# A retune can take a whole 600-half chunk (~3.46 s at 4 MB/s). The
+# host keeps draining USB during this check. Never accept file delivery
+# alone, an old matching line followed by a fault, or a different request.
+if [ "${1:-}" = "--verify-nf" ]; then
     [ "$#" -eq 2 ] && [ -f "$STAGE/pigeon_nf.ready" ] || exit 12
-    tier=$2
-    case "$tier" in -[0-4]|[0-8]) ;; *) log "shift tier out of range -4..8"; exit 2;; esac
-    MB_SHIFT_TIER=$((0x0F800000 + 26 * 4))
-    MB_SHIFT_MAGIC=$((0x0F800000 + 27 * 4))
-    die "busybox devmem $(printf '0x%X' $MB_SHIFT_MAGIC) 32 0x53484654 && busybox devmem $(printf '0x%X' $MB_SHIFT_TIER) 32 $tier" || exit 7
-    log "Shift tier changed to $tier"
-    exit 0
+    case "$2" in 2[0-9][0-9][0-9]) ;; *) exit 2 ;; esac
+    [ "$2" -ge 2284 ] && [ "$2" -le 2783 ] || exit 2
+    for delay in 0 1 1 1 1 1 1; do
+        if [ "$delay" = 1 ]; then sleep 1; fi
+        [ "$(cat "$STAGE/pigeon_nf.req")" = "$2" ] || exit 9
+        if nf_applied "$2"; then
+            log "Sender acknowledged NF $2. Video sync still required."
+            exit 0
+        fi
+    done
+    log "No matching sender reply for NF $2"
+    exit 9
 fi
 
 # This command must never fall through to reset or sender installation.
@@ -434,9 +441,9 @@ check_sender || {
     exit 8
 }
 log "Live sender SHA-256 matches the staged sender"
-if ! initial_nf_applied "$initial_nf"; then
+if ! nf_applied "$initial_nf"; then
     sleep 1
-    if ! initial_nf_applied "$initial_nf"; then
+    if ! nf_applied "$initial_nf"; then
         log "No successful Pigeon mailbox reply for initial NF $initial_nf"
         die 'touch /tmp/pigeon_stop' || true
         exit 9
@@ -444,22 +451,13 @@ if ! initial_nf_applied "$initial_nf"; then
 fi
 log "Pigeon mailbox accepted initial NF $initial_nf with zero faults. RF sync still required."
 
-# Pin IQ8 shift tier to prevent auto-shift oscillation.
-# Without this, pick_iq_shift_tier() hunts between -4 and +6 on weak signals,
-# producing discontinuities the decoder cannot track (static, no H-sync lock).
-# Tier 3 is a safe default for a nearby VTX; the host can adjust via --force-shift.
-SHIFT_TIER="${TG_ANALOG_PIGEON_SHIFT:-3}"
-MB_SHIFT_MAGIC=$((0x0F800000 + 27 * 4))
-MB_SHIFT_TIER=$((0x0F800000 + 26 * 4))
-die "busybox devmem $(printf '0x%X' $MB_SHIFT_MAGIC) 32 0x53484654 && busybox devmem $(printf '0x%X' $MB_SHIFT_TIER) 32 $SHIFT_TIER" && \
-    log "  Shift tier pinned to $SHIFT_TIER" || \
-    log "  WARNING: could not pin shift tier (busybox devmem failed)"
-
+# Leave IQ normalization automatic. Forcing a fixed right shift throws
+# away weak-signal resolution and skips the hook's peak measurement.
 # Diagnostic snapshot: read mailbox state so the host log shows whether the
 # radio is actually streaming and what the signal level looks like.
 MB_SEQ=$((0x0F800000 + 8 * 4))    # mb[8]  = write sequence (halves written)
 MB_SH=$((0x0F800000 + 10 * 4))    # mb[10] = active shift tier
-MB_PK=$((0x0F800000 + 11 * 4))    # mb[11] = peak IQ8 magnitude
+MB_PK=$((0x0F800000 + 11 * 4))    # mb[11] = sampled input peak before IQ8 conversion
 MB_NF9=$((0x0F800000 + 9 * 4))    # mb[9]  = last applied NF
 sleep 2
 diag=$(die "
