@@ -154,6 +154,85 @@ not started. The one write that could stop a boot is damage to `/vendor` during 
 (first-stage init loads the SELinux policy from `/vendor/etc/selinux`), which is why rw windows
 stay short and verified.
 
+## Goggles 2 manual installation and recovery
+
+On G2 01.15.0000 keep start at power-on off. Installing under `/data/tinkerglass`
+retains files on userdata, so this is a persistent write. A later launch requires
+an explicit request. Keep receiver firmware volatile and out of the install.
+
+The G2 ADB client checks build support and the existing security state before
+sending a server to shell temporary storage. The data-only server independently
+refuses an enforcing or unreadable state without changing it. For manual installs
+check the supervisor's raw boot status even when there is no current version.
+Stop on an unknown trigger, an armed install, or a different build.
+
+Check the current version again after staging. A missing commit reply is an
+uncertain result. Do not replay the commit. Reconnect and inspect the selected
+version and retained previous version first. Only settle a confirmed healthy
+session with its matching receipt and boot start off.
+
+An interruption after publication can leave the new version selected. Returning
+to the prior app requires a verified rollback while it is still retained. Leaving
+startup off keeps the app out of the normal boot path. This does not prove physical
+power-loss recovery. Verify stock startup and removal on hardware before considering
+any automatic launch.
+
+## Goggles 2 packaging and RAM rehearsals
+
+G2 uses the data layout. The builder and installer check the supervisor's
+compiled current path and require a loader. They reject packages that
+include the vendor boot.rc or USB daemon. This consistency
+check cannot authenticate a binary. Ordinary installs under the data root
+can survive power loss. **Do not use the installer for a RAM-only test.**
+The native commit path rejects a tmpfs install root. A denied mount must
+stop the test without falling back to writing the underlying directory.
+
+Run the following offline from the repository to check an Analog plan.
+
+```sh
+node --import tsx scripts/g2_ram_plan.mjs BUNDLE.zip 01.15.0000 STORAGE.json
+```
+
+Supply byte counts `receiverBytes` for the payload and `receiverStageBytes`
+for the staging archive including the helper's reserve. Each row of
+`paths` has an absolute `path`, shared filesystem ID `storage`, filesystem
+type `fs`, effective mount point `mount`, free bytes `available`, and boolean `writable` and `executable`
+in the actual runtime context. Start with an empty array to list required
+paths, including the per-module data and run directories. For this test
+the Tinker root must be its own tmpfs. The receiver needs a separate
+dedicated tmpfs exactly at the Pigeon stage. A common volume fails the
+receiver's existing mount checks regardless of free space.
+
+The planner builds a host-only copy of the native check with cc and
+materializes the selected version in a disposable directory on the host.
+It runs no bundled code. G2 `tgd check` verifies the current version,
+indexed file paths, hashes, sizes and executable access. A manual launch
+from tmpfs repeats that check before preparing the data tree. The index
+is local consistency evidence only. Neither check establishes authenticity
+or permission to launch. Missing storage evidence or a failed check gives
+a nonzero exit. Budget separately for memory, logs and filesystem overhead.
+The planner does not connect to a device or test permissions on hardware.
+
+For an offline staging rehearsal, append `--archive APP.tar` to the
+planner command. A passing model can produce a local archive containing
+one version, its index, empty runtime directories and an empty Pigeon
+directory. It never publishes a current link, carries receiver firmware,
+or launches a program on the goggles. Synthetic storage is useful for
+this fixture only. Never extract it over the live data tree. File modes,
+ownership, labels and access on a real target need separate validation.
+
+The G2 Analog service now checks receiver publication and mount flags
+before a fresh radio claim. An incomplete stage cannot initiate a load
+or a stock-radio restart. Sessions that already own the radio still
+follow the existing recovery path. The mock test exercises both cases.
+This change has not been tested on hardware.
+
+Keep boot start off. Before considering automatic startup, validate a
+manual session, clean stop, independent recovery to DJI Home and repeated
+cold starts. Any later persistent installation must be separately tested
+for rollback without a Mac and bounded failure handling. Keep Pigeon
+runtime changes volatile across boots.
+
 ## Validated vs. not yet validated
 
 Hardware results are on fw 01.00.1600. `contract/firmware.json` also lists 01.00.0900 and
@@ -394,3 +473,17 @@ V01.05 stock-mode root-ADB setup, other G2 builds, and uninstall/rollback on G2.
 | Setting the goggles' clock and time zone (`tg_clock_set` in `device/sdk/tg_clock.h`, `tinkerglass_hub --set-clock`; `tg clock` and "Sync clock" in the app run the same program through `tgd clock`): DJI's own DUML message `00/4a` to `0x3c`, sent with DJI's `dji_mb_ctrl` | host-tested (`device/core/hub/test/clock.test.ts`, `host/core/test/clock.test.ts`). On one Goggles 3 (fw `01.00.1600`, 2026-12-22, by a tester, with `host/dev/clock-check.ts quick` from the ADB shell before this build was installed) DJI's tool sent the message straight to `0x3c` and it was answered `00`; the clock and zone changed about 610 to 650 ms after the start (2 runs), and both survived switching the goggles off and on (two recordings dated right, with Analog FPV on). **Validated on hardware** on one Goggles 3 (fw `01.00.1600`, 2026-12-28, a local merge with other platform work): the program, from the mods' domain and through `tg clock`, sent as `test/0`: 9 sets each in normal use, while head tracking ran, with Analog on and with DJI's 2.4 GHz service stopped, all read back right with their zone. Head tracking's helper went on as the same process. **The Goggles 3 keep the time in their 2.4 GHz module**, which only DJI's service for it (`dji_gfsk_agent`) can reach; Analog, or a mod that puts the module to sleep, stops that service. Set while it ran, the time was right after a reboot (2 of 2). Set while it was stopped, the time was gone after a reboot and the old one back (2 of 2); the zone stayed. `dji_sys` tries again every 3 s (watched for 90 s), so the time is saved as soon as the service runs again: after a start of the service and 10 s, it was right after the reboot (1 run). With the lead of 600 ms this build had, the clock ended 379 to 401 ms ahead (8 runs); with 200 ms, 22 ms behind to 8 ms ahead (8 runs, the same program run from a temporary folder), so `send_lead_ms` is 200. Set with an hour's jump, Analog's picture restarted. On one Goggles N3 (fw `01.00.0900`, 2026-12-20, with a build for it) a mod's app changed the time and the zone with it and set them back, both read back right; the clock ended 0.22 to 0.33 s behind (8 runs), and 0.00 to 0.10 s behind when given a time 200 ms ahead (8 runs), so the program sends that much earlier (`send_lead_ms`); with that lead built in it ran there on 2026-12-21, through `tg clock` and the app (next row). The same message sent over USB there kept the time through about 8 h switched off and the zone through a restart, and dated a new recording right. The message bus takes one client per address, and core.hub's IMU helper has the tool's: with that address taken, the tool ends within half a second, sends nothing (error -1007) and leaves the address to its holder, so the program returns `TG_CLOCK_BUSY`. On the Goggles 3 it therefore sends as `test/0`, from a small config of its own (`-J`). The N3 keeps `test/diag`, as `test/0` was never tried on it: while head tracking runs there, a set should end as `TG_CLOCK_BUSY` (not tried on hardware). Measured on that Goggles 3 with DJI's tool by itself, while head tracking ran: `test/diag` got -1007 for a version query and for a set, and the clock did not change; `test/0` was answered `00` for both and set the clock (2 of 2), and the helper counted on (6010 packets in that minute). **Seen in an emulator only**, with DJI's tool from an older image (build 32055) and the message library of a Goggles 3 (build 38460): the program's `TG_CLOCK_BUSY` with `test/0` taken, and two sets at once. **Not tested** on a Goggles 3: a power-off after a set by the program. **Not tested** anywhere: use while recording or flying |
 | Setting the clock from `tg clock` and "Sync clock" in the app: the control protocol's `SetClock`, which core.link answers with `tgd clock`; on the Goggles N3 `01.00.0900` (flat layout) the hosts run `/vendor/tg_tgd clock` through `dji_services`, as the server (`su`, enforcing) can't send DJI's message; on `01.00.1500` the versioned server runs `tgd clock` over its control link | host-tested (`device/core/link/test/link.test.ts`, `device/core/hub/test/clock.test.ts`, `host/core/test/clock.test.ts`, `host/core/test/flat-tgd.test.ts` with the real tgd and program). **Validated on hardware** on one Goggles N3 (fw `01.00.0900`, 2026-12-21, `tg` on Linux, with the analog and DVR audio mods): `tg clock set` 20 days back and `tg clock sync` back, a sync to UTC-5 and back to UTC+1 (`persist.sys.timezone` followed), about 60 ms behind the computer after a sync; each set ran twice (the channel runs commands twice), both right. The app's "Sync clock" (Chrome, Linux) brought it from 20 days behind in UTC-5 back in step, and after a power cycle time and zone were still right. `su` may not read `/proc/uptime` there, so the host takes the time since boot from `/proc/self/stat`, the quickest of three reads (`host/core/test/backend.test.ts`). With that, the per-platform `send_lead_ms` and a local merge with the Screen Cast work of #312, **validated on hardware** on the same N3 (fw `01.00.0900`, 2026-12-26, `tg`): from 18.5 s ahead, a set 10 minutes ahead, a sync, one to UTC-5 and one back to UTC+1; read over ADB, the goggles were 66 ms behind to 41 ms ahead of the computer after a sync (4 runs, ±30 ms). With the host's server killed during a sync, `tg` failed and said the clock may be set all the same. On one Goggles 3 (fw `01.00.1600`, 2026-12-28) `tg clock sync` over the control link set the clock in 5 of 5 runs (previous row). **Not tested** on hardware: going on over a new link when the old one drops while the channel opens; the app on the Goggles 3. That `su` can't send it was measured on one Goggles N3 (fw `01.00.0900`, 2026-12-21, read-only probes): `dji_mb_ctrl` fails on its lock file in `/tmp`, DJI's bus library (as core.hub uses it) gets error -1001 creating a client, and `su` may not mount a private `/tmp`. An earlier build that sent the message from the host over USB (2026-12-19) corrected the N3's time to the second and its zone, and a new recording was dated right |
 | `TG_ITEM_TILE` and `tg_ui_screen.pinned_top` (SDK 1.9.0, `device/lib/ui/draw.c`): a catalog grid of up to three cards a row under rows held at the pane's head | host-tested (`device/lib/ui/test/pane.test.ts`: partial redraws of random panes with tiles and `pinned_top` equal full ones; `tile_driver.c`: a hit per tile in three columns, the pinned rows' controls on top, no tile hit under the pins once scrolled). The PR's author reports a hot-patched marketplace on the Goggles 3 (three-wide grid, LEFT/RIGHT/UP/DOWN, Refresh and Installed held while the grid scrolls); **not validated by us on hardware**, and **not validated**: the pointer on a tile or a pinned row with the RC Motion 3, the Goggles N3 |
+
+### G2 offline checks and first channel selection
+
+The stock USB build number alone does not establish a supported app runtime.
+Refuse unknown or unsupported G2 firmware before requesting network settings,
+including when generic confirmation was supplied. The plain G2 ADB status and
+doctor paths can inspect reported identity without sending a control server.
+Before uploading a G2 server, recheck the exact product and runtime build.
+
+On G2, opening an empty channel list offers R1 directly. Search is opt-in.
+A saved frequency is retained without automatically starting a receiver on
+UI restart. Sync percentages describe timing only. See the [offline recording
+checks](../mods/analog/test/G2-replay.md) before interpreting a bench log.
+These changes have only been tested offline.

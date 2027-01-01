@@ -16,8 +16,12 @@ class Goggles implements Device {
   pushes = 0;
   started: string[] = [];
   commands: string[] = [];
+  product = { code: 0, out: "e3t_zv900" };
+  build = { code: 0, out: "10.00.81.84" };
   async sh(cmd: string): Promise<ShellResult> {
     this.commands.push(cmd);
+    if (cmd === "getprop ro.product.device") return this.product;
+    if (cmd === "getprop ro.dji.build.version") return this.build;
     if (cmd.startsWith("getenforce")) return { out: "Permissive\n", code: 0 };
     let m = /^\[ -x '([^']+)' \] && sha256sum '([^']+)'$/.exec(cmd);
     if (m) {
@@ -85,7 +89,7 @@ test("the server is pushed when missing or damaged, and used as it is when intac
   assert.equal(g.pushes, 3, "not executable: pushed again");
 });
 
-test("an unsupported Goggles 2 build is refused before any push or server; a verified one switches SELinux first and keeps its server in /data/local/tmp", async () => {
+test("an unsupported Goggles 2 build is refused before any push or server; a verified one checks SELinux first and keeps its server in /data/local/tmp", async () => {
   const data = Uint8Array.from({ length: 512 }, (_, i) => i & 0xff);
   const server = { data, sha256: sha(data) };
   const unsupported = new Goggles() as Goggles & { firmware?: FirmwareInfo };
@@ -101,8 +105,39 @@ test("an unsupported Goggles 2 build is refused before any push or server; a ver
   const bin = serverPath(server.sha256, verified.firmware);
   assert.equal(bin, `${device.paths.shell_tmp}/tinkerglass_link-${server.sha256.slice(0, 16)}`);
   assert.ok(!bin.startsWith(device.paths.tmp), "the data tree need not exist before the first install");
-  assert.ok(verified.commands[0].startsWith("getenforce"), "the G2 SELinux switch runs before any push or server");
+  assert.ok(verified.commands[0].startsWith("getenforce"), "the G2 SELinux check runs before any push or server");
   assert.equal(verified.pushes, 1);
   assert.ok(verified.started[0].startsWith(`'${bin}' --socket `), verified.started[0]);
   assert.ok(verified.files.has(bin));
+});
+
+test("G2 refuses enforcing or unreadable state before sending the server", async () => {
+  const data = new Uint8Array(16);
+  for (const result of [{ code: 0, out: "Enforcing" }, { code: 1, out: "Permission denied" },
+                        { code: 0, out: "" }, { code: 1, out: "Permissive" }]) {
+    const g = Object.assign(new Goggles(), { firmware: g2FirmwareInfoFromBuild("10.00.81.98") });
+    g.sh = async cmd => { g.commands.push(cmd); return result; };
+    await assert.rejects(connectAdb(g, { data, sha256: sha(data) }, Role.CLI, "test"), /runtime unavailable/);
+    assert.deepEqual(g.commands, ["getenforce"]);
+    assert.equal(g.pushes + g.started.length, 0);
+  }
+});
+
+test("G2 verifies the device and exact build again before touching a cached or new server", async () => {
+  const data = new Uint8Array(16), server = { data, sha256: sha(data) };
+  for (const override of [
+    { product: { code: 0, out: "e3t_zv902" } },
+    { product: { code: 1, out: "e3t_zv900" } },
+    { product: { code: 0, out: "" } },
+    { build: { code: 0, out: "10.00.81.84" } },
+    { build: { code: 1, out: "10.00.81.98" } },
+  ]) {
+    for (const cached of [false, true]) {
+      const g = Object.assign(new Goggles(), { firmware: g2FirmwareInfoFromBuild("10.00.81.98") }, override);
+      if (cached) g.files.set(serverPath(server.sha256, g.firmware), { data, mode: 0o755 });
+      await assert.rejects(connectAdb(g, server, Role.CLI, "test"), /missing or changed/);
+      assert.equal(g.pushes + g.started.length, 0);
+      assert.ok(g.commands.every(c => c === "getenforce" || c.startsWith("getprop ")));
+    }
+  }
 });

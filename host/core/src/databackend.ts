@@ -3,16 +3,17 @@
 // start go through the control protocol (LinkGoggles) like the versioned layout; the host's server
 // over ADB is the transport. A first install with Sounds defaults it to Off / Apply to all when no
 // sounds.conf exists yet, as on the old data-only runtime.
-import type { Backend, HostOpts } from "./backend.ts";
+import type { Backend } from "./backend.ts";
 import { device, platformName, type FirmwareInfo } from "./contract.ts";
 import { Code, LinkError } from "./link.ts";
-import { install, reloadSession, setBootMode, startSession, type BootMode, type InstallOpts, type SessionOpts } from "./install.ts";
 
 const message = (e: unknown) => e instanceof Error ? e.message : String(e);
 
 const PARTS = { usbMode: false, rollback: true, kind: "data" } as const;
 
-export const dataBackend = (fw: FirmwareInfo): Backend => {
+type SharedOps = Pick<Backend, "install" | "start" | "reload" | "setClock" | "setBootMode">;
+
+export const dataBackend = (fw: FirmwareInfo, ops: SharedOps): Backend => {
   const name = platformName(fw.platform);
   return {
     ownPaths: [device.paths.data_root],
@@ -24,7 +25,7 @@ export const dataBackend = (fw: FirmwareInfo): Backend => {
     currentDir: device.paths.data_current,
 
     async install(g, bundle, sel, opts) {
-      return install(g, bundle, sel, {
+      return ops.install(g, bundle, sel, {
         ...opts,
         firmware: fw,
         usbSwitch: false,
@@ -49,17 +50,17 @@ export const dataBackend = (fw: FirmwareInfo): Backend => {
       });
     },
 
-    start: (g, o) => startSession(g, o),
-    reload: (g, o) => reloadSession(g, o),
-    setClock: async (g, time) => { const t = time(); return g.link.setClock(t.utcMs, t.zoneMin); },
+    start: ops.start,
+    reload: ops.reload,
+    setClock: ops.setClock,
 
-    async setBootMode(g, mode: BootMode, o) {
+    async setBootMode(g, mode, o) {
       if (mode === "on" && !fw.bootStart)
         throw new Error(`start at power-on is not possible on firmware ${fw.version ?? "unknown"}: ${fw.bootStartNote ?? "untested"}`);
-      return setBootMode(g, mode, o.detail);
+      return ops.setBootMode(g, mode, o);
     },
 
-    async uninstall(g, purge, o: SessionOpts & HostOpts) {
+    async uninstall(g, purge, o) {
       const { log } = o;
       log(`${purge ? "removing tinkerglass, its settings and data" : "removing tinkerglass (settings and data are kept)"}: removing versions under /data/tinkerglass (no /vendor writes)…`);
       let r;
