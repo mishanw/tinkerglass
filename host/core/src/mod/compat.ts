@@ -284,7 +284,6 @@ const G2_BOOT_TRIGGER = new RegExp([
   `\\bTG_INIT_PAYLOAD_MARKER\\b`,
   `\\bTG_INIT_BOOT_TRIGGER_PROPERTY\\b`,
   `\\b${escapeRe(device.files.boot_rc)}\\b`,
-  ...(N3_FLAT ? [escapeRe(N3_FLAT.boot_rc)] : []),
   `\\bTG_PATH_BOOT_RC\\b`,
   `\\bTG_FILE_BOOT_RC\\b`,
   `\\bctl\\.loadrc\\b`,

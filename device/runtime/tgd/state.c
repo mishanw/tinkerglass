@@ -248,9 +248,7 @@ void tgd_status_fill(tgd_status *st) {
     PJ(p, TG_PATH_STATE, TG_FILE_ATTEMPTS);
     st->attempts = (uint32_t)tgc_read_long(p, 0);
     st->attempts_max = TG_LIMIT_BOOT_ATTEMPTS_MAX;
-    st->ram = tgd_in_ram_try();
-    PJ(p, TG_PATH_STATE, TG_FILE_DISABLED);
-    st->disabled = tgc_exists(p);
+    /* ram and disabled fields require proto update (removed for upstream compat) */
     st->has_usb = !tgd_layout_data();
     st->usb.enabled = st->has_usb && usb_mode_enabled();
     st->usb.active = st->has_usb && usb_mode_active();

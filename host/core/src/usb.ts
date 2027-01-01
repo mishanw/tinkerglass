@@ -4,7 +4,7 @@
 // package's WebUSB implementation in Node. Sends the firmware's known cmd_id
 // only; the 0x60–0x6F scan of unknown commands needs allowScan (Developer mode).
 import {
-  detectPlatform, device as contract, firmwareInfo, g2FirmwareInfo, g2Root, targetPlatform,
+  detectPlatform, device as contract, firmwareInfo, g2FirmwareInfoFromBuild, g2Root, targetPlatform,
   type FirmwareInfo, type BlackboxConfig,
 } from "./contract.ts";
 import { CMD_TYPE_REPLY, DUML_PORTS, enablePlan, parseHandshake, takeFrames, type DumlFrame, type DumlPort } from "./duml.ts";
@@ -285,7 +285,7 @@ export async function enableG2InStock(d: USBDevice, pipe: Pipe, opts: Pick<Enabl
     if (!vReply) return { matched: false };
     const version = parseG2Version(vReply.payload);
     if (!version) return { matched: false };
-    const fw = g2FirmwareInfo(version.build);
+    const fw = g2FirmwareInfoFromBuild(String(version.build));
     const entry = g2Root.builds[String(version.build)];
     opts.log(`${g2Root.name} detected (${version.name}), build field ${version.build}`);
     if (version.build !== g2Root.duml.root_build || entry?.root !== true) {
