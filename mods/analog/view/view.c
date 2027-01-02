@@ -542,9 +542,22 @@ static void decode(const block_t *b) {
      * not started to draw the next one over it. */
     for (unsigned n = (unsigned)b->n, k; n; n -= k, ph += k) {
         k = n < PIECE ? n : PIECE;
+        const uint32_t origin = D.field_reanchors;
         const int ends = fm_cvbs_process_phase8(&D, ph, k) > 0;
         V.sent = b->ideal - (n - k + (unsigned)D.ph_pend_n + D.vb_len - (double)D.line_start) * 1e6 / RADIO_RATE;
-        if (ends) { field_end(b->t_us); field_begin(); }
+        if (TG_RECEIVER_LAYOUT == 2 && D.field_reanchors != origin) {
+            /* Previously grown rows belong to the old field origin. A broad
+             * pulse early in that field need not increment frames_completed. */
+            if (V.f) {
+                pthread_mutex_lock(&P.mu);
+                P.state[V.slot] = DROP;
+                pthread_cond_broadcast(&P.cv);
+                pthread_mutex_unlock(&P.mu);
+            }
+            K.have = 0;
+            V.jumps = V.steps = 0;
+            field_begin();
+        } else if (ends) { field_end(b->t_us); field_begin(); }
         else field_grow(D.cur_line - (D.out_h == 288 ? 23 : 20));
         K.samples += k;
         camera_rate();
@@ -743,14 +756,14 @@ static void trace_g2(int mhz, int locking, unsigned n, unsigned ok, unsigned all
     }
     fprintf(stderr, "g2_trace us=%llu mhz=%d fields=%u clear=%u total_lines=%u on_time_pct=%u noise_pct=%u acquiring=%d link=%d video=%d "
                     "attempt_total=%u accepted_total=%u recycled_total=%u inferred_drop_total=%u "
-                    "push_error_total=%u mem_sync_error_total=%u vertical=%d samples=%llu discarded=%llu overruns=%u superseded_total=%u expired_total=%u transport=%s clock_repairs=%lld period_samples=%.2f color_snapshot=%d\n",
+                    "push_error_total=%u mem_sync_error_total=%u vertical=%d samples=%llu discarded=%llu overruns=%u superseded_total=%u expired_total=%u transport=%s clock_repairs=%lld period_samples=%.2f color_snapshot=%d field_reanchors=%u\n",
             (unsigned long long)now_us(), mhz, n, ok, all, kept, pct, locking, link, video,
             ds.pushed, ds.accepted, ds.shown, ds.dropped, ds.errors, ds.sync_errors, vertical,
             (unsigned long long)received, (unsigned long long)discarded, rs.overruns,
             __atomic_load_n(&row_superseded, __ATOMIC_RELAXED),
             __atomic_load_n(&row_expired, __ATOMIC_RELAXED), rows ? "PRW1" : "FM-S8",
             rows ? -1LL : (long long)D.line_period_corrections,
-            rows ? -1.0 : (double)D.p_est, rows ? -1 : D.color_locked);
+            rows ? -1.0 : (double)D.p_est, rows ? -1 : D.color_locked, rows ? 0u : D.field_reanchors);
     last_packed = packed;
     last_lost = lost;
 }

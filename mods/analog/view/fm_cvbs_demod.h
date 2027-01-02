@@ -112,6 +112,7 @@ typedef struct {
 
     /* Telemetry / lock diagnostics */
     uint32_t line_period_corrections;
+    uint32_t field_reanchors;   /* new field origins following an FM line-phase discontinuity */
     uint32_t hsync_count;
     uint32_t hsync_on_time;    /* those that came one line after the last, within 1 us: line_ctr counts all lines */
     uint32_t vsync_count;
@@ -225,6 +226,7 @@ typedef struct {
     uint32_t cand_pend_line;
     int      last_below;        /* vbuf position of the last sample below the slicer threshold */
     int      v_locked, v_have;  /* field flywheel locked; one field length measured */
+    int      v_anchor_lines;    /* lines left to find a new FM field origin after H-sync changes phase */
     float    v_dev;             /* clean field syncs' mean distance from the prediction, lines */
     float    v_len;             /* lines from one field sync to the next */
     int      v_cand;            /* field syncs in a row outside the window, a field apart */

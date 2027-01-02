@@ -1359,6 +1359,12 @@ static void decode_scanline(fm_cvbs_demod_t *d, const int16_t *line, int avail, 
         }
     }
 
+#if defined(CVBS_OUT_YUV) && !defined(CVBS_ROW_SINK)
+    /* Following a line-phase jump the old field's row number is unknown.
+     * Keep those pixels until the next broad pulse or one field elapses.
+     * The slicer and burst detector above still process every line. */
+    if (d->v_anchor_lines) return;
+#endif
 #ifdef CVBS_TRACE_ACTIVE_LINE
     CVBS_TRACE_ACTIVE_LINE(d, y, use_chroma);
 #endif
@@ -1681,6 +1687,7 @@ static void h_unlock(fm_cvbs_demod_t *d)
 static int line_done(fm_cvbs_demod_t *d)
 {
     if (d->vsync_cooldown > 0) d->vsync_cooldown--;
+    if (d->v_anchor_lines > 0) --d->v_anchor_lines;
     if (d->v_locked) {
         const float exp = d->vs_frac + d->v_len;     /* lines from line 0's start to the expected field sync */
         if ((float)d->cur_line <= exp + CVBS_V_WIN) return 0;
@@ -1778,13 +1785,13 @@ static int field_sync(fm_cvbs_demod_t *d, float frac)
         }
     }
     d->lines_last_field = d->cur_line;
-    std_vote(d, d->cur_line);
+    if (!d->v_anchor_lines) std_vote(d, d->cur_line);
     /* After noise, p_clamp can keep the loop on the other standard's
      * line clock indefinitely. The clocks differ by about 0.7%, far
      * beyond crystal drift. Correct only during acquisition and only
      * when the measured field also agrees with the standard vote. */
     const float expected_lines = d->detected_std == CVBS_STD_PAL ? 312.5f : 262.5f;
-    if (d->recover_line_period && d->hsync_locked && s > expected_lines - 4 && s < expected_lines + 4 &&
+    if (d->recover_line_period && !d->v_anchor_lines && d->hsync_locked && s > expected_lines - 4 && s < expected_lines + 4 &&
         (d->p_est < .996f * d->nom_line_samples || d->p_est > 1.004f * d->nom_line_samples)) {
         ++d->line_period_corrections;
         d->p_est = d->nom_line_samples;
@@ -1794,7 +1801,13 @@ static int field_sync(fm_cvbs_demod_t *d, float frac)
     update_fly(d);
     /* A field is a whole number of half lines long. Two in a row of the same length lock the field flywheel. */
     const float len = (float)(int)(2.0f * s + 0.5f) * 0.5f;
-    if (s > 200.0f && s < 350.0f && s - len < 0.15f && len - s < 0.15f) {
+    if (d->v_anchor_lines) {
+        /* This first broad pulse supplies an origin. Only a second pulse
+         * one measured field later may restore lock on the previous period. */
+        ++d->field_reanchors;
+        d->v_anchor_lines = 0;
+        d->v_have = 1;
+    } else if (s > 200.0f && s < 350.0f && s - len < 0.15f && len - s < 0.15f) {
         if (d->v_have && len == d->v_len && d->hsync_locked && d->h_q > 0.8f) { d->v_locked = 1; d->v_dev = 0.0f; }
         d->v_len = len;
         d->v_have = 1;
@@ -1841,6 +1854,12 @@ static int h_relock(fm_cvbs_demod_t *d)
     h_unlock(d);
     d->h_conf = 1;
     d->hsync_count++;
+#if defined(CVBS_OUT_YUV) && !defined(CVBS_ROW_SINK)
+    if (d->recover_line_period && d->v_locked && d->detected_std == CVBS_STD_NTSC) {
+        d->v_anchor_lines = (int)d->v_len + 1;
+        d->vsync_cooldown = 0;
+    }
+#endif
     /* the camera's timing restarted: its fields too */
     d->v_locked = 0;
     d->v_have = 0;
@@ -1860,6 +1879,7 @@ static int sync_event(fm_cvbs_demod_t *d, int32_t vs, int32_t prev_vs, int32_t t
         d->missed_hsync = 0;
         d->p_est = d->nom_line_samples;
         d->v_locked = 0;
+        d->v_anchor_lines = 0;
         d->v_have = 0;
         d->v_cand = 0;
         d->cand_pend = 0;
@@ -2329,6 +2349,7 @@ int fm_cvbs_process_phase8(fm_cvbs_demod_t *d, const uint8_t *ph, uint32_t count
 int fm_cvbs_skip(fm_cvbs_demod_t *d, uint32_t count)
 {
     if (count == 0u) return 0;
+    d->v_anchor_lines = 0;
     int fields = 0;
     /* a locked flywheel predicts the next sync from its own period */
     const double nom = (d->flywheel && d->hsync_locked) ? (double)d->p_est : (double)d->nom_line_samples;
