@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/* scan.c: which analog channels are in use. First the level of every channel, then the strong ones are
- * decoded: only what has video lines is a hit (Wi-Fi is often the strongest signal in the band), and
- * the video's own levels tell the transmitter's frequency, so that its neighbours are not hits too. */
+/* Phase-only receivers test line timing directly at each frequency.
+ * IQ receivers use level to shortlist candidates before video decoding. */
 #ifndef ANALOG_SCAN_H
 #define ANALOG_SCAN_H
 

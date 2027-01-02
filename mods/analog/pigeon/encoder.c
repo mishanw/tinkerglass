@@ -7,8 +7,6 @@
 #include "../view/pigeon_stream.h"
 #include <string.h>
 
-static void put16(uint8_t *p, unsigned v) { p[0] = v; p[1] = v >> 8; }
-
 /* Only emit adjacent active lines from the same locked field. Never send
  * free-running rows when no camera is present. Average chroma vertically. */
 static void line(void *ctx, unsigned y) {
@@ -16,8 +14,11 @@ static void line(void *ctx, unsigned y) {
     fm_cvbs_demod_t *d = &e->demod;
     const unsigned h = d->out_h;
     const uint32_t f = d->frames_completed;
-    /* Standard voting can take a few fields after vertical acquisition. */
-    if (e->failed || !d->hsync_locked || !d->v_locked || y >= h ||
+    /* Standard voting can take a few fields after vertical acquisition.
+     * The flywheel can coast for 2000 lines. Stop forwarding pairs after
+     * one smoothing interval of low sync confidence, without resetting
+     * the timing estimate needed for recovery. */
+    if (e->failed || !d->hsync_locked || !d->v_locked || d->h_low >= 16 || y >= h ||
         (d->v_len > 285) != (h == 288)) {
         e->first_h = 0;
         return;
@@ -41,10 +42,7 @@ static void line(void *ctx, unsigned y) {
         return;
     }
     e->first_h = 0;
-    memcpy(p, "PRW1", 4);
-    put16(p+4, f); put16(p+6, f >> 16);
-    put16(p+8, y-1); put16(p+10, h);
-    put16(p+12, PR_WIDTH); put16(p+14, pr_check(p));
+    pr_pack(p, f, y-1, h);
     if (e->sink(e->context, p, PR_RECORD)) e->failed = 1;
     else ++e->emitted;
 }
@@ -52,6 +50,9 @@ static void line(void *ctx, unsigned y) {
 void pr_init(pr_encoder *e, int invert, pr_sink out, void *ctx) {
     memset(e, 0, sizeof *e);
     fm_cvbs_init(&e->demod, PIGEON_RATE, 1);
+    /* Match the FM viewer. A single phase error usually makes two
+     * opposite steps. Filtering them together preserves the sync tip. */
+    e->demod.despike = CVBS_CLICK_IMPULSES;
     e->demod.invert_fm = !!invert;
     e->demod.row_context = e;
     e->demod.row_sink = line;
@@ -61,6 +62,23 @@ void pr_init(pr_encoder *e, int invert, pr_sink out, void *ctx) {
         e->src[i] = (2*i+1)*CVBS_OUT_W/(2*PR_WIDTH);
 }
 
+static void skip_steps(pr_encoder *e, unsigned n) {
+    e->first_h = 0;
+    fm_cvbs_skip(&e->demod, n);
+    /* Repeated DMA halves arrive one small chunk at a time. No sync
+     * events run during skips, so account for their combined duration.
+     * Keep line timing, but after about 2000 lines require new V-sync. */
+    const unsigned limit = PIGEON_RATE / 8;
+    if (n >= limit - e->skipped_run) {
+        e->skipped_run = limit;
+        e->demod.v_locked = e->demod.v_have = e->demod.v_cand = 0;
+        e->demod.vsync_cooldown = 0;
+    } else e->skipped_run += n;
+    /* The impulse filter can leave a group of phases pending. skip
+     * discarded them, so start the next difference at the accumulator. */
+    e->demod.ph_prev = e->phase;
+}
+
 int pr_flush(pr_encoder *e) {
     const unsigned n = e->pending;
     if (e->failed) return -1;
@@ -68,9 +86,9 @@ int pr_flush(pr_encoder *e) {
     e->pending = 0;
     if (pigeon_repeated(&e->hist, e->steps, n)) {
         e->stale += n;
-        e->first_h = 0;
-        fm_cvbs_skip(&e->demod, n);
+        skip_steps(e, n);
     } else {
+        e->skipped_run = 0;
         e->phase = pigeon_phase(e->phase, e->steps, e->ph, n);
         fm_cvbs_process_phase8(&e->demod, e->ph, n);
     }
@@ -79,9 +97,8 @@ int pr_flush(pr_encoder *e) {
 
 void pr_gap(pr_encoder *e, unsigned n) {
     if (!n || pr_flush(e)) return;
-    e->first_h = 0;
     e->hist.at = e->hist.ready = 0;
-    fm_cvbs_skip(&e->demod, n);
+    skip_steps(e, n);
 }
 
 int pr_feed(pr_encoder *e, const int8_t *in, unsigned count) {

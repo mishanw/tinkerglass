@@ -10,7 +10,7 @@
  * Copyright (c) 2026 LAP87 (view/LICENSE.OpenDJI).
  *
  * What the stream does not have, and so this receiver does not either: a signal level (the samples are frequency, not
- * amplitude), receive gain or a choice of antennas (the die's chain 0 only).
+ * amplitude), receive gain or a choice of antennas. The physical antenna count is unknown.
  * The NF side file requests a tune. Only video sync proves reception. */
 #include "gen/tg_analog_contract.h"
 #include "view/radio.h"
@@ -431,6 +431,7 @@ static void deliver(unsigned kind, const uint8_t *p, unsigned n) {
     }
     radio_frame_t *f = &R.ring[R.wr % RING];
     memset(&f->u.h, 0, sizeof f->u.h);
+    f->u.h.fmt = RADIO_FMT_ROWS;
     f->u.h.n = (uint16_t)n;
     memcpy(f->u.bytes + sizeof f->u.h, p, n);
     f->t_us = now_us();

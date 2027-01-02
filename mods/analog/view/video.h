@@ -63,8 +63,10 @@ static inline int video_next(video_t *v, const video_second_t *s, int locking)
 
 /* A phase stream alone does not imply a picture. Start dark and require
  * actual fields before applying the ordinary loss/recovery hysteresis. */
-static inline int video_phase_next(video_t *v, const video_second_t *s, int locking) {
-    if (!s->fields) {
+static inline int video_phase_next(video_t *v, const video_second_t *s, int locking, int vertical) {
+    /* A periodic interferer can free-run fields with excellent line timing.
+     * Require measured vertical timing too, as in the G2 scanner. */
+    if (!s->fields || !vertical) {
         v->seen = 0;
         if (v->none < 2) v->none++;
         if (v->none >= 2) v->video = 0;

@@ -7,11 +7,11 @@ to solder: **ANALOG** is one more aircraft in the stock Select Aircraft menu.
 VTX ))) the goggles' O4 radio ─ receive hook ─USB─► analog_view ─ FM, NTSC/PAL ─► VIDEO0, below the stock UI
 ```
 
-Status: **beta**, Goggles 3 with firmware 01.00.1600 (build 38460) only. On anything else the mod changes
-nothing; Goggles 2's Pigeon radio is not supported. Tested with one NTSC transmitter, on the bench and in flight. What was validated and what was not is in
-[docs/safety.md](../../docs/safety.md).
+**Goggles 2 is experimental.** The first reported bench picture on R1 was unstable. The G2 receiver accepts a single FM stream or PRW1 rows. Its sync indicator measures line timing. Physical antenna count, range, latency and color on the panel still need measurement. See the [G2 receiver comparison and test commands](test/G2-diversity.md).
 
-## Using it
+**Goggles 3 beta** was tested with one NTSC transmitter on firmware 01.00.1600 (build 38460). See [the safety notes](../../docs/safety.md). The controls, flight observations and antenna options below describe Goggles 3.
+
+## Using it on Goggles 3
 
 1. Middle button > **Status** > **Switch** > **ANALOG**. The first time it searches all channels (about 13 s with the
    radio's start) and shows the list, strongest first; later it goes straight to the remembered channel.
