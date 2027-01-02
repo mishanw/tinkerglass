@@ -357,7 +357,7 @@ static void *g2_stock_ui_worker(void *arg)
         if (!h) h = dlopen("/system/lib64/libew_gls.so", RTLD_NOW | RTLD_NOLOAD);
         if (h) {
             stock_ui_start(H);
-            TG_LOG(H, TG_INFO, "g2: stock_ui started (notification filter only)");
+            dlclose(h);
             return NULL;
         }
         usleep(250 * 1000);
@@ -423,10 +423,7 @@ int tg_mod_init(const tg_host *host)
     pthread_attr_destroy(&a);
     if (r != 0) TG_LOG(H, TG_ERROR, "off: no worker thread");
 #else
-    /* G2: the full menu-row EW hooks are not ported, but stock_ui's notification
-     * filtering (drop "Connecting to Avata" / "Connection failed" popups) works
-     * because the key symbols resolve on V01.15's libew_gls.so.  Poll for the
-     * library like the G3 worker does, then call stock_ui_start only. */
+    /* Start the G2 pairing notice filter after DJI loads its UI. */
     {
         pthread_t th;
         pthread_attr_t a;

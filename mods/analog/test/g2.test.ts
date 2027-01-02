@@ -5,6 +5,18 @@ import { join } from "node:path";
 import { rmSync } from "node:fs";
 import { tmpDir } from "../../../host/leftovers.ts";
 
+test("G2 pairing notices follow analog mode and preserve other stock warnings", { skip: process.platform === "win32" }, () => {
+  const dir = tmpDir("tg-g2-notices-");
+  try {
+    const bin = join(dir, "notices");
+    execFileSync("cc", ["-std=gnu11", "-O2", "-DTG_RECEIVER_LAYOUT=2", "-Idevice/sdk",
+      "mods/analog/test/g2_notice_test.c", "-ldl", "-o", bin]);
+    execFileSync(bin);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("G2 queue, display pattern, acquisition and phase conversion", { skip: process.arch !== "arm64" || process.platform === "win32" }, () => {
   const dir = tmpDir("tg-g2-frame-");
   try {

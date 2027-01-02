@@ -43,6 +43,9 @@
 #include "record.h"
 #include "stock_ui.h"
 #include "tg_request.h"
+#if TG_RECEIVER_LAYOUT == 2
+#include "g2_notices.h"
+#endif
 
 #define EXPORT __attribute__((visibility("default")))
 /* The children of dji_glasses have these preloaded too, so the real one is looked up at the first call */
@@ -82,9 +85,39 @@ static void *(*g_new_str)(const char *);
 static int g_connecting, g_connecting_next;
 static char g_message[STOCK_UI_MESSAGE], g_message_next[STOCK_UI_MESSAGE];
 
+#if TG_RECEIVER_LAYOUT == 2
+/* The G2 owns only these two notification views. g_on enables G3-wide UI changes. */
+static const tg_display_api *g2_display;
+static int g2_requested, g2_on, g2_applied, g2_pending;
+static unsigned g2_reported; /* UI thread, one confirmation per view per analog session */
+static uint16_t (*g2_char)(void *, int);
+static void *g2_capsule_class, *g2_toast_class, *g2_note_class;
+
+static int g2_hide_notice(void *self, void *note, int toast)
+{
+    if (!__atomic_load_n(&g2_on, __ATOMIC_ACQUIRE) || !self || !note) return 0;
+    if (*(void **)self != (toast ? g2_toast_class : g2_capsule_class)) return 0;
+    void *caption = *(void **)((char *)note + (toast ? NOTE_CAPTION : LINE_CAPTION));
+    int pairing_id = toast && g2_note_class && *(void **)note == g2_note_class && CONNECT_FAILED(note);
+    if (!g2_pairing_caption(caption, g2_char, pairing_id)) return 0;
+    unsigned bit = 1u << toast;
+    if (!(g2_reported & bit)) {
+        g2_reported |= bit;
+        TG_LOG(H, TG_INFO, "g2: filtered aircraft pairing %s", toast ? "toast" : "capsule");
+    }
+    return 1;
+}
+#endif
+
 EXPORT void DuNotificationViewCapsule_UpdateCaption(void *self, void *note)
 {
     REAL(void, "DuNotificationViewCapsule_UpdateCaption", void *, void *);
+#if TG_RECEIVER_LAYOUT == 2
+    if (g2_hide_notice(self, note, 0)) {
+        g_set_visible(self, 0);
+        return;
+    }
+#else
     void *ours[0x100 / sizeof(void *)] = { 0 };
     if (stock_ui_analog() && g_set_visible && CONNECTING(note)) {
         void *s = g_connecting && g_new_str ? g_new_str("Connecting to Analog") : NULL;
@@ -93,6 +126,7 @@ EXPORT void DuNotificationViewCapsule_UpdateCaption(void *self, void *note)
         memcpy((char *)ours + NOTE_LEVEL, (char *)note + NOTE_LEVEL, 4);
         note = ours;
     }
+#endif
     if (real) real(self, note);
 }
 
@@ -107,6 +141,9 @@ static const char *volatile g_why_next; /* for refuse_now() */
 EXPORT void DuNotificationViewToast_PopUpWithNotification(void *self, void *note)
 {
     REAL(void, "DuNotificationViewToast_PopUpWithNotification", void *, void *);
+#if TG_RECEIVER_LAYOUT == 2
+    if (g2_hide_notice(self, note, 1)) note = NULL;
+#else
     void *ours[0x100 / sizeof(void *)] = { 0 };
     if (g_refused && *(void **)self == g_toast_class && !stock_ui_analog()) {       /* the answer to a press goes first */
         if (g_new_str && (ours[NOTE_CAPTION / sizeof(void *)] = g_new_str(g_why))) note = ours;
@@ -114,6 +151,7 @@ EXPORT void DuNotificationViewToast_PopUpWithNotification(void *self, void *note
         note = NULL;            /* none */
         if (g_message[0] && g_new_str && (ours[NOTE_CAPTION / sizeof(void *)] = g_new_str(g_message))) note = ours;
     }
+#endif
     if (real) real(self, note);
 }
 
@@ -459,6 +497,25 @@ void stock_ui_refuse_later(const char *why)
 static int g_hud_battery;           /* our HUD has a value for the goggles' battery; as g_connecting_next */
 static int g_settled = 1;           /* atomic: digital, and everything hidden is back */
 
+#if TG_RECEIVER_LAYOUT == 2
+/* Re-evaluate already displayed notices on mode change, on DJI's UI thread. */
+static void g2_refresh(void *arg)
+{
+    (void)arg;
+    int on = __atomic_load_n(&g2_requested, __ATOMIC_ACQUIRE);
+    __atomic_store_n(&g2_on, on, __ATOMIC_RELEASE);
+    if (!on) g2_reported = 0;
+    void *notes = child(__atomic_load_n(&g_root, __ATOMIC_RELAXED), U.notes, 0);
+    void *c = child(notes, g2_capsule_class, 0), *t = child(notes, g2_toast_class, 0);
+    if (notes) {
+        if (c) U.capsule_event(c, c);
+        if (t) U.toast_event(t, t);
+        __atomic_store_n(&g2_applied, on, __ATOMIC_RELEASE);
+    }
+    __atomic_store_n(&g2_pending, 0, __ATOMIC_RELEASE);
+}
+#endif
+
 static void apply(void *arg)
 {
     static int was;
@@ -496,6 +553,17 @@ static void apply(void *arg)
 
 void stock_ui_set(int analog, int connecting, int hud_battery, const char *message)
 {
+#if TG_RECEIVER_LAYOUT == 2
+    const tg_display_api *display = __atomic_load_n(&g2_display, __ATOMIC_ACQUIRE);
+    if (!display) return;
+    __atomic_store_n(&g2_requested, analog, __ATOMIC_RELEASE);
+    if ((analog != __atomic_load_n(&g2_applied, __ATOMIC_ACQUIRE) ||
+         analog != __atomic_load_n(&g2_on, __ATOMIC_ACQUIRE)) &&
+        !__atomic_exchange_n(&g2_pending, 1, __ATOMIC_ACQ_REL) &&
+        display->ui_post(g2_refresh, NULL) < 0)
+        __atomic_store_n(&g2_pending, 0, __ATOMIC_RELEASE);
+    return;
+#endif
     static int digital;
     if (!g_display) return;
     digital = analog ? 0 : digital + 1;
@@ -573,16 +641,22 @@ void stock_ui_start(const tg_host *host)
     int ok = 1;
 #define S(f, n) (ok &= (*(void **)&(f) = dlsym(RTLD_DEFAULT, n)) != NULL)
     S(U.count, "CoreGroup_CountViews"); S(U.at, "CoreGroup_GetViewAtIndex");
-    S(U.get_opacity, "CoreGroup_OnGetOpacity"); S(U.set_opacity, "CoreGroup__OnSetOpacity");
     S(U.capsule_event, "DuNotificationViewCapsule_onEvent"); S(U.toast_event, "DuNotificationViewToast_onEvent");
-    S(U.toast, "__vmt_DuNotificationViewToast");
+    S(U.toast, "__vmt_DuNotificationViewToast"); S(U.capsule, "__vmt_DuNotificationViewCapsule");
+    S(U.notes, "__vmt_DuNotificationViewView");
+#if TG_RECEIVER_LAYOUT == 2
+    S(g_set_visible, "CoreGroup_OnSetVisible"); S(g2_char, "EwGetStringChar");
+    U.osd = dlsym(RTLD_DEFAULT, "__vmt_DuOSDView"); /* optional armed-aircraft check */
+#else
     S(U.osd, "__vmt_DuOSDView"); S(U.record, "__vmt_DuOSDRecordAndCapture"); S(U.indicators, "__vmt_DuOSDRecordIndicators");
-    S(U.sd, "__vmt_DuOSDSDStateGroup"); S(U.notes, "__vmt_DuNotificationViewView"); S(U.capsule, "__vmt_DuNotificationViewCapsule");
+    S(U.sd, "__vmt_DuOSDSDStateGroup");
+    S(U.get_opacity, "CoreGroup_OnGetOpacity"); S(U.set_opacity, "CoreGroup__OnSetOpacity");
     U.batt = dlsym(RTLD_DEFAULT, "__vmt_DuOSDGlassBatteryIndicator");
     S(U.create_bmp, "EwCreateBitmap"); S(U.lock_bmp, "EwLockBitmap"); S(U.unlock_bmp, "EwUnlockBitmap");
     S(U.new_obj, "EwNewObjectIndirect"); S(U.res_bmp, "__vmt_ResourcesBitmap");
     S(g_set_visible, "CoreGroup__OnSetVisible"); S(g_new_str, "EwNewStringAnsi");
     S(g_share_str, "EwShareString"); S(g_set_frame, "MxBindableMenuItemIndexedImageValue_OnSetValueRef");
+#endif
 #undef S
     if (dlsym(RTLD_DEFAULT, "DeviceMiscgProductType") && dlsym(RTLD_DEFAULT, "__vmt_DeviceMiscProductType")) {
         g_product = dlsym(RTLD_DEFAULT, "DeviceMiscgProductType");
@@ -594,6 +668,21 @@ void stock_ui_start(const tg_host *host)
     *(void **)&A.connected = dlsym(RTLD_DEFAULT, "DuOSDCommonStatus_OnGetIsUavConnectedProp");
     if (A.status && A.status_class && A.connected) *(void **)&A.motors = dlsym(RTLD_DEFAULT, "DuOSDCommonStatus_OnGetIsMotorUpProp");
     if (!A.motors) TG_LOG(H, TG_WARN, "this UI does not tell whether an aircraft is armed");
+#if TG_RECEIVER_LAYOUT == 2
+    /* Build 39158 calls the single-underscore setter for the capsule.
+     * G3's recording widgets and bitmap constructors are unrelated. */
+    g2_capsule_class = U.capsule;
+    g2_toast_class = U.toast;
+    g2_note_class = dlsym(RTLD_DEFAULT, "__vmt_MxNotificationNotification");
+    const tg_display_api *display = host->service_get(TG_SERVICE_DISPLAY, 2);
+    if (!ok || !display || !display->ui_post) {
+        TG_LOG(H, TG_WARN, "g2: pairing notice filter unavailable");
+        return;
+    }
+    __atomic_store_n(&g2_display, display, __ATOMIC_RELEASE);
+    TG_LOG(H, TG_INFO, "g2: pairing notice filter ready");
+    return;
+#endif
     U.idle = dlsym(RTLD_DEFAULT, "DuPowerManagementgIdleManager");
     U.idle_class = dlsym(RTLD_DEFAULT, "__vmt_DuPowerManagementIdleManager");
     *(void **)&U.idle_state = dlsym(RTLD_DEFAULT, "MxPowerManagementIdleManager_OnGetState");
