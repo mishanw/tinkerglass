@@ -61,6 +61,16 @@ With one simulated input, the shifted test went from 112 to 114 NTSC fields. PAL
 
 To test clean color and luma in the Cortex-A7 emulator with arm-none-eabi-gcc and QEMU installed, run `bash mods/analog/test/g2_rows_arm.sh`. This does not require a physical radio.
 
+### Build the optional row sender offline
+
+The host bundle contains the viewer. The PRW1 encoder is a separate ARM executable. Rebuilding only the host leaves the radio decoder unchanged. Use an absolute path to the OpenDJI `sdr` directory.
+
+```sh
+OPENDJI_SDR=/path/to/opendji/sdr bash scripts/g2_build_row_sender.sh out/rows
+```
+
+Verified offline against OpenDJI `8ba0a59` and `0bc0f11`. The adapter accepts normal 15.36 MS/s phase input. The newer sender also initializes a phase table in an unrelated output path. The adapter initializes the row encoder in the normal path and rejects incompatible input modes. It checks the linked executable before replacing `pigeon_iq_tx_rows`. Use separate output directories to retain different revisions. This command performs no installation.
+
 ### Transport budget
 
 | NTSC payload | Required MB/s | Fraction at 4 MB/s |
