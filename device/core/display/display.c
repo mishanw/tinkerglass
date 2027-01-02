@@ -282,19 +282,12 @@ static int is_evdev(int fd) {
            minor(st.st_rdev) >= 64;   /* event0.. ; mice/js have lower minors */
 }
 
-static dev_t g_g2_touch_rdev;
-static int g_g2_touch_ok;
 static int is_g2_touch(int fd) {
 #ifdef TG_LAYOUT_DATA
-    if (!g_g2_touch_ok) {
-        char p[64];
-        struct stat st;
-        snprintf(p, sizeof p, "%s/%s", TG_PATH_INPUT_DIR, TG_G2_KEY_TOUCH_DEV);
-        g_g2_touch_ok = stat(p, &st) == 0 ? 1 : -1;
-        if (g_g2_touch_ok > 0) g_g2_touch_rdev = st.st_rdev;
-    }
-    struct stat st;
-    return g_g2_touch_ok > 0 && fstat(fd, &st) == 0 && st.st_rdev == g_g2_touch_rdev;
+    /* Check the open device. A recycled event number may belong to wheel_keys. */
+    char name[80] = "";
+    return syscall(__NR_ioctl, fd, EVIOCGNAME(sizeof name - 1), name) >= 0 &&
+           !strcmp(name, TG_G2_KEY_TOUCH_NAME);
 #else
     (void)fd;
     return 0;

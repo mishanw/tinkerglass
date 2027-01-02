@@ -6,6 +6,13 @@ Newest first.
 
 ## Unreleased
 
+### Goggles 2 plugin preview
+
+- Identify the touchpad by its input name when navigating the console. Recover from dropped input events.
+- Add the 01.15 profile to Background, OSD Fonts, Sounds and Network. Sounds uses WAV playback.
+- Add optional console Themes, a network H.264 Screen Cast bridge and OverLap lap cards for 01.15.
+  These builds need [hardware validation](docs/safety.md).
+
 ### Desktop app
 
 - tinkerglass as an app for Windows, macOS and Linux: the web app in a window of its own that connects by

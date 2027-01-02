@@ -13,7 +13,7 @@ test("Goggles 3 key script uses the contract evdev key", () => {
 
 test("Goggles 2 key script drives the touchpad with tap, swipe and two-finger gestures", () => {
   const tap = keyScript("OK", "tap", 100, "zv900");
-  assert.match(tap, /sendevent \/dev\/input\/event7 3 57 1/);
+  assert.match(tap, /sendevent "\$pad" 3 57 1/);
   assert.match(tap, /3 53 660/);
   assert.match(tap, /sleep 0\.10/);
   assert.match(tap, /3 57 -1/);
@@ -43,7 +43,7 @@ test("the platform comes from the connected firmware", () => {
 });
 
 test("pressKeys sends the Goggles 2 touchpad script for G2 firmware and evdev for G3", async () => {
-  for (const [platform, expectation] of [[g2FirmwareInfoFromBuild("10.00.81.84"), /event7 3 57 1/], [undefined, /event3 1 103 1/]] as const) {
+  for (const [platform, expectation] of [[g2FirmwareInfoFromBuild("10.00.81.84"), /"\$pad" 3 57 1/], [undefined, /event3 1 103 1/]] as const) {
     const cmds: string[] = [];
     const dev: Device = {
       label: "fake",

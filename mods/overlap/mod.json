@@ -1,0 +1,109 @@
+{
+  "schema": 3,
+  "sdk": "^1.1.0",
+  "id": "overlap",
+  "name": "OverLap",
+  "version": "0.4.1-g2.1",
+  "summary": "Lap times from the OverLap iPhone app (camera, FPVGate or RotorHazard) over the live video.",
+  "description": "Lap cards from the OverLap iPhone app using the shared console overlay. Use a trusted Wi-Fi network. The phone layout lasts for this session. Stop before using Analog.",
+  "authors": [
+    {
+      "name": "OverLap",
+      "website": "https://overlapfpv.com"
+    }
+  ],
+  "license": "AGPL-3.0-or-later",
+  "links": {
+    "source": "https://github.com/juliensnz/tinkerglass-mod-overlap",
+    "homepage": "https://overlapfpv.com",
+    "companions": [
+      {
+        "label": "OverLap (iPhone app)",
+        "url": "https://overlapfpv.com"
+      }
+    ]
+  },
+  "platforms": {
+    "zv900": "1.15.0"
+  },
+  "requires": {
+    "core.menu": "^1.0.0",
+    "core.display": "^1.0.0",
+    "network": "^0.3.0"
+  },
+  "default": false,
+  "maturity": "alpha",
+  "capabilities": [
+    "listens for unauthenticated OverLap packets on UDP 47810 on the active Network interface",
+    "uses the shared display overlay while cards are visible",
+    "runs a menu-controlled process"
+  ],
+  "build": {
+    "bins": {
+      "overlap": {
+        "src": [
+          "src/main.c",
+          "src/pane.c",
+          "src/olp.c",
+          "src/look.c",
+          "src/canvas.c",
+          "src/widget.c",
+          "src/layout.c"
+        ],
+        "libs": [
+          "m"
+        ]
+      }
+    }
+  },
+  "assets": [
+    "assets/*",
+    "OFL.txt",
+    "LICENSE"
+  ],
+  "menu": [
+    {
+      "label": "OverLap",
+      "subtitle": "Lap times from the OverLap app over the video (turn Network on first)",
+      "run": "overlap",
+      "args": [
+        "toggle"
+      ],
+      "priority": 270,
+      "kind": "toggle",
+      "state": "overlap/overlap.state"
+    }
+  ],
+  "config": {
+    "position": {
+      "type": "enum",
+      "label": "Card position",
+      "default": "top_center",
+      "options": [
+        "top_left",
+        "top_center",
+        "top_right",
+        "middle_left",
+        "middle_right",
+        "bottom_left",
+        "bottom_center",
+        "bottom_right"
+      ],
+      "live": true,
+      "help": "Choose the card position. Changes from the phone last for this session."
+    }
+  },
+  "home": {
+    "order": 40,
+    "glyph": "display",
+    "idle": "Off",
+    "hint": "Switch it on, then open OverLap's race screen",
+    "footer": "Laps",
+    "logs": [
+      {
+        "label": "OverLap",
+        "file": "overlap.log"
+      }
+    ]
+  }
+}
