@@ -50,3 +50,14 @@ test("Pigeon batch writer, fragmented PRW1, idle, stale picture and G2 scaler in
   const input = Buffer.concat(["ntsc", "pal"].map(kind => execFileSync(signal, [kind], { maxBuffer: limit })));
   execFileSync(exe, { input, timeout: 10000 });
 });
+
+test("G2 FM-S8 USB pacing preserves the NTSC and PAL line clocks", () => {
+  const exe = join(dir, "paced");
+  execFileSync("cc", ["-std=gnu11", "-O3", "-ffp-contract=off",
+    "test/g2_pacing.c", "view/fm_cvbs_demod.c", "-lm", "-o", exe], { cwd: root });
+  for (const standard of ["ntsc", "pal"]) {
+    const input = execFileSync(signal, [standard], { maxBuffer: limit });
+    const counts = execFileSync(exe, { input, encoding: "utf8" }).trim().split("\n");
+    assert.deepEqual(counts, Array(3).fill(counts[0]));
+  }
+});

@@ -67,7 +67,6 @@ static struct {
     pigeon_history_t history;
     uint64_t report_us;
     unsigned stale, delivered;
-    uint32_t pos, run, carry;           /* radio_frame_t's, as in radio.c */
     uint16_t seq;
     uint8_t phase;
     int gain_db;                        /* software gain in dB, steered by the host AGC */
@@ -391,24 +390,26 @@ static void apply_gain(const int8_t *in, int8_t *out, unsigned n, int db) {
 /* One bounded decoder block of phase steps. */
 static void take(const int8_t *step, unsigned n) {
     const uint64_t t = now_us();
-    const uint32_t lost = pigeon_missing(&R.clock, t, n);
     const int stale = pigeon_repeated(&R.history, step, n);
-    R.delivered += n;
-    if (stale) R.stale += n;
-    if (t - R.report_us >= 1000000) {
-        fprintf(stderr, "radio: Pigeon %llu kB/s, repeated blocks %u/%u samples, gain %d dB\n",
-                (unsigned long long)R.delivered * 1000 / (t - R.report_us), R.stale, R.delivered, R.gain_db);
-        R.report_us = t;
-        R.stale = R.delivered = 0;
-    }
     pthread_mutex_lock(&R.mu);
     const int full = R.wr - R.rd >= RING;
     R.st.frames++;
     if (full) R.st.overruns++;
-    R.st.ring_lost += lost + (stale ? n : 0); R.st.packed += n;
+    if (full || stale) R.st.ring_lost += n;
+    R.st.packed += n;
     pthread_mutex_unlock(&R.mu);
-    R.pos += lost;
-    if (full || stale) { R.carry += lost + n; R.pos += n; return; }
+    const uint32_t lost = pigeon_account(&R.clock, t, n, full || stale);
+    R.delivered += n;
+    if (stale) R.stale += n;
+    if (t - R.report_us >= 1000000) {
+        fprintf(stderr, "radio: Pigeon %llu kB/s, repeated blocks %u/%u samples, max_idle_us=%llu\n",
+                (unsigned long long)R.delivered * 1000 / (t - R.report_us), R.stale, R.delivered,
+                (unsigned long long)R.clock.max_idle_us);
+        R.clock.max_idle_us = 0;
+        R.report_us = t;
+        R.stale = R.delivered = 0;
+    }
+    if (full || stale) return;
 
     /* Compute peak from raw step magnitudes (before gain).
      * For FM-S8, peak = max |step[i]|: a proxy for FM deviation strength. */
@@ -425,9 +426,8 @@ static void take(const int8_t *step, unsigned n) {
     f->u.h.seq = R.seq++;
     f->u.h.fmt = IQP_FMT_PHASE8;
     f->u.h.n = (uint16_t)n;
-    f->u.h.lost = lost + R.carry;
+    f->u.h.lost = lost;
     f->u.h.peak = pk;
-    R.carry = 0;
 
     /* Apply software gain to step values before phase accumulation. */
     int8_t gained[PHASE_BLOCK];
@@ -441,7 +441,6 @@ static void take(const int8_t *step, unsigned n) {
 
     f->t_us = t;
     f->gain_epoch = R.gain_epoch; f->gain = db; f->led = pk > 30 ? 1 : 0;
-    R.pos += n;
     pthread_mutex_lock(&R.mu);
     R.wr++;
     pthread_cond_signal(&R.cv);
@@ -543,7 +542,7 @@ static void *reader(void *arg) {
 int radio_start(int antennas, uint32_t flags) {
     (void)antennas; (void)flags;        /* one antenna; nothing of the Sparrow2 stream's to choose */
     __atomic_store_n(&R.stop, 0, __ATOMIC_RELEASE);
-    R.wr = R.rd = 0; R.pos = R.carry = 0; R.run++; R.phase = 0;
+    R.wr = R.rd = 0; R.phase = 0;
     memset(&R.probe, 0, sizeof R.probe);
     __atomic_store_n(&R.format, PR_PENDING, __ATOMIC_RELEASE);
     memset(&R.clock, 0, sizeof R.clock);

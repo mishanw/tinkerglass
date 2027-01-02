@@ -20,7 +20,6 @@
 static inline int pigeon_nf(int mhz) {
     return mhz >= 5470 && mhz <= 5969 ? 2284 + (mhz - 5470) : 0;
 }
-#define PIGEON_GAP_US 20000      /* this late, samples are missing; the die sends in batches 6 ms apart */
 
 /* n steps to phases; `at` is the phase before the first. The last phase, for the next call. */
 static inline uint8_t pigeon_phase(uint8_t at, const int8_t *step, uint8_t *ph, unsigned n)
@@ -48,28 +47,26 @@ static inline uint8_t pigeon_phase(uint8_t at, const int8_t *step, uint8_t *ph, 
 #endif
 }
 
-/* The stream carries no count of its samples, so what is missing can only be told by the clock: `samples` of them should have
- * arrived by t0 + samples / rate. */
-typedef struct { int64_t t0; uint64_t samples; int have; } pigeon_clock_t;
+/* FM-S8 has no sequence numbers. 15.36 MS/s describes the waveform, while
+ * even a healthy paced sender may deliver only 4 MB/s in bursts. Record
+ * idle time as telemetry. Only known discards advance the decoder over a
+ * gap. The reader handles USB errors and silence separately. */
+typedef struct {
+    uint64_t last_us, max_idle_us;
+    uint32_t carry;
+} pigeon_clock_t;
 
-/* n samples have arrived at now_us. How many are missing before them (0: none). */
-static inline uint32_t pigeon_missing(pigeon_clock_t *c, uint64_t now_us, unsigned n)
+static inline uint32_t pigeon_account(pigeon_clock_t *c, uint64_t now_us, unsigned n, int discard)
 {
-    const int64_t now = (int64_t)now_us;
-    if (!c->have) {
-        c->have = 1; c->samples = n;
-        c->t0 = now - (int64_t)((uint64_t)n * 1000000u / PIGEON_RATE);
+    if (c->last_us && now_us > c->last_us && now_us - c->last_us > c->max_idle_us)
+        c->max_idle_us = now_us - c->last_us;
+    c->last_us = now_us;
+    if (discard) {
+        c->carry = n > UINT32_MAX - c->carry ? UINT32_MAX : c->carry + n;
         return 0;
     }
-    const int64_t late = now - (c->t0 + (int64_t)((c->samples + n) * 1000000u / PIGEON_RATE));
-    uint32_t lost = 0;
-    if (late > PIGEON_GAP_US) {
-        const uint64_t l = (uint64_t)late * (PIGEON_RATE / 1000u) / 1000u;
-        lost = l > PIGEON_RATE ? PIGEON_RATE : (uint32_t)l;
-        if (l > PIGEON_RATE) c->t0 = now - (int64_t)((c->samples + lost + n) * 1000000u / PIGEON_RATE);     /* a long silence */
-    } else if (late < 0) c->t0 += late;          /* the earliest arrivals say when the samples left */
-    else c->t0 += late / 256;                    /* and the two clocks may drift apart */
-    c->samples += (uint64_t)lost + n;
+    const uint32_t lost = c->carry;
+    c->carry = 0;
     return lost;
 }
 
