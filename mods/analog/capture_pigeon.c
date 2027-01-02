@@ -270,6 +270,10 @@ static int run_pigeon(enum pigeon_action action, int nf) {
 
 int radio_load(const char *hook, const volatile int *stop) {
     (void)hook;
+    /* Bring all E3T cores online and raise cpufreq from 800 MHz to 1.2 GHz
+       so the real-time demod can keep up with the 13.8 MB/s phase stream. */
+    system("for c in 1 2 3; do echo 1 > /sys/devices/system/cpu/cpu$c/online 2>/dev/null; done;"
+           "echo 1200000 > /sys/devices/system/cpu/cpufreq/policy0/scaling_setspeed 2>/dev/null");
     const int analog = pigeon_subclass42();
     fprintf(stderr, "radio: checking for Pigeon die (2ca3:5002) on USB... subclass42=%d\n", analog);
     fflush(stderr);
