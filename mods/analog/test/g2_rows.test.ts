@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpDir } from "../../../host/leftovers.ts";
@@ -60,4 +60,38 @@ test("G2 FM-S8 USB pacing preserves the NTSC and PAL line clocks", () => {
     const counts = execFileSync(exe, { input, encoding: "utf8" }).trim().split("\n");
     assert.deepEqual(counts, Array(3).fill(counts[0]));
   }
+});
+
+test("G2 row decoder compares synchronized IQ lanes and rejects duplicate captures", () => {
+  const exe = join(dir, "diversity");
+  execFileSync("cc", ["-std=gnu11", "-O3", "-ffp-contract=off", "-DCVBS_OUT_YUV", "-DCVBS_ROW_SINK",
+    "-DTG_RECEIVER_LAYOUT=2", "test/g2_diversity.c", "view/mrc4.c", "view/fm_cvbs_demod.c",
+    "pigeon/encoder.c", "pigeon/receiver.c", "-lm", "-o", exe], { cwd: root });
+  for (const standard of ["ntsc", "pal"]) {
+    const input = execFileSync(signal, [standard], { maxBuffer: limit });
+    for (const scene of ["equal", "fade"]) {
+      const rows = execFileSync(exe, [scene], { input, encoding: "utf8" }).trim().split("\n")
+        .map(line => Object.fromEntries(line.split(" ").slice(1).map(pair => {
+          const [key, value] = pair.split("=");
+          return [key, Number(value)];
+        })));
+      assert.deepEqual(rows.map(row => row.lanes), [1, 2, 4]);
+      const [one, two, four] = rows;
+      assert.ok(four.fields >= 7 && four.on_time > four.lines * 0.95);
+      assert.ok(four.fm_rmse < two.fm_rmse && two.fm_rmse < one.fm_rmse);
+      if (scene === "fade") assert.ok(four.on_time > one.on_time + 500);
+    }
+  }
+  const input = Buffer.alloc(3840 * 8);
+  const result = (data: Buffer) => spawnSync(exe, ["iq8x4"], { input: data }).status;
+  assert.equal(result(input), 2);
+  let seed = 17;
+  for (let i = 0; i < input.length; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    input[i] = seed >>> 24;
+  }
+  assert.equal(result(input), 0);
+  assert.equal(result(input.subarray(1)), 2);
+  for (let i = 0; i < input.length; i += 8) input.copy(input, i + 6, i, i + 2);
+  assert.equal(result(input), 2);
 });
