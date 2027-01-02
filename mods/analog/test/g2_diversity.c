@@ -17,7 +17,8 @@ typedef struct {
     pr_encoder encoder;
     pr_receiver receiver;
     pr_diversity diversity;
-    uint64_t errors, y_error, pixels;
+    uint64_t errors, y_error, pixels, full_error, full_pixels;
+    unsigned worst_rows;
 } path;
 static path paths[CASES], clean;
 static unsigned clean_size;
@@ -31,10 +32,21 @@ static int frame(void *ctx, const uint8_t *nv12, unsigned size) {
         memcpy(reference, nv12, size*2/3);
         clean_size = size;
     } else if (size == clean_size) {
-        for (unsigned i = 12*PR_WIDTH; i < size*2/3 - 12*PR_WIDTH; i++) {
-            p->y_error += abs((int)nv12[i] - reference[i]);
-            p->pixels++;
+        const unsigned height = size * 2 / (3 * PR_WIDTH);
+        unsigned bad = 0;
+        for (unsigned y = 0; y < height; ++y) {
+            unsigned error = 0;
+            for (unsigned i = y * PR_WIDTH; i < (y + 1) * PR_WIDTH; ++i)
+                error += abs((int)nv12[i] - reference[i]);
+            bad += error > 40 * PR_WIDTH;
+            p->full_error += error;
+            p->full_pixels += PR_WIDTH;
+            if (y >= 12 && y + 12 < height) {
+                p->y_error += error;
+                p->pixels += PR_WIDTH;
+            }
         }
+        if (bad > p->worst_rows) p->worst_rows = bad;
     }
     return 0;
 }
@@ -54,6 +66,7 @@ static int noise(void) {
 }
 static int8_t quant(int x) { return x < -128 ? -128 : x > 127 ? 127 : x; }
 
+static unsigned shift;
 static void simulate(int8_t *iq, const int8_t *s, size_t n, size_t off, const char *mode) {
     const int fade = !strcmp(mode,"fade"), shared = !strcmp(mode,"shared");
     const int strong = !strcmp(mode,"strong"), weak = !strcmp(mode,"weak");
@@ -65,7 +78,7 @@ static void simulate(int8_t *iq, const int8_t *s, size_t n, size_t off, const ch
             double angle = (phase + rotate[a]) * (6.283185307179586 / 256);
             int amp = strong ? 86 : weak ? 30 : 48;
             if (fade && ((off+k)/230400)%4 == (unsigned)a) amp = 2;
-            if (shared && ((off+k)/230400)%4 == 0) amp = 2;
+            if (shared && ((off+k+shift)/230400)%4 == 0) amp = 2;
             iq[8*k+2*a]   = quant((int)lround(amp * cos(angle)) + noise());
             iq[8*k+2*a+1] = quant((int)lround(amp * sin(angle)) + noise());
         }
@@ -88,8 +101,14 @@ static int distinct(const int8_t *iq, size_t n) {
     return 1;
 }
 int main(int argc, char **argv) {
-    if (argc < 2 || argc > 3) return 2;
-    if (argc == 3) rng = (uint32_t)strtoul(argv[2],NULL,10);
+    if (argc < 2 || argc > 4) return 2;
+    if (argc == 4) {
+        char *end;
+        unsigned long slot = strtoul(argv[3], &end, 10);
+        if (strcmp(argv[1],"shared") || end == argv[3] || *end || slot >= 24) return 2;
+        shift = (unsigned)slot * 38400; /* 2.5 ms per slot, 60 ms period */
+    }
+    if (argc >= 3) rng = (uint32_t)strtoul(argv[2],NULL,10);
     if (strcmp(argv[1],"iq8x4") && strcmp(argv[1],"equal") && strcmp(argv[1],"fade") &&
         strcmp(argv[1],"strong") && strcmp(argv[1],"weak") && strcmp(argv[1],"shared")) return 2;
     const int synthetic = strcmp(argv[1],"iq8x4") != 0;
@@ -139,6 +158,10 @@ int main(int argc, char **argv) {
         if (synthetic) printf(" fm_rmse=%.3f",sqrt((double)paths[a].errors/(total-1)));
         if (paths[a].pixels) printf(" y_mae=%.3f compared=%llu", (double)paths[a].y_error/paths[a].pixels,
                                      (unsigned long long)paths[a].pixels);
+        if (paths[a].full_pixels)
+            printf(" full_mae=%.3f full_pixels=%llu worst_rows=%u",
+                   (double)paths[a].full_error / paths[a].full_pixels,
+                   (unsigned long long)paths[a].full_pixels, paths[a].worst_rows);
         puts("");
     }
     return 0;

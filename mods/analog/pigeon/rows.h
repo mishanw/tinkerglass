@@ -46,8 +46,12 @@ void pr_receive(pr_receiver *, const uint8_t *, unsigned, pr_sink, void *);
 #include "../view/fm_cvbs_demod.h"
 #include "../view/pigeon_repeat.h"
 enum { PR_CHUNK = 2560 }; /* nine per 1.5 ms half, 18 per repeat period */
+enum { PR_RECOVERY_LINES = 12 };
 typedef struct {
     fm_cvbs_demod_t demod;
+    uint32_t recovery_field, recovery_hits;
+    unsigned recovery_h, recovery_next;
+    uint8_t recovery[PR_RECOVERY_LINES / 2][PR_RECORD];
     pigeon_history_t hist;
     pr_sink sink;
     void *context;

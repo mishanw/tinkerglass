@@ -1,34 +1,34 @@
-format scene lanes complete_fields on_time_pct fm_rmse luma_mae
-ntsc strong 1 36 98.83 8.88 9.85
-ntsc strong 2 36 98.83 6.25 6.89
-ntsc strong 4 36 98.83 4.43 4.84
-ntsc equal 1 36 98.83 16.37 18.37
-ntsc equal 2 36 98.83 11.35 12.65
-ntsc equal 4 36 98.83 7.95 8.80
-ntsc weak 1 34 97.43 29.34 22.74
-ntsc weak 2 36 98.82 19.24 21.13
-ntsc weak 4 36 98.83 13.07 14.62
-ntsc fade 1 15 71.41 41.26 18.41
-ntsc fade 2 36 97.26 16.80 16.54
-ntsc fade 4 36 98.83 9.38 10.39
-ntsc shared 1 15 71.41 41.26 18.41
-ntsc shared 2 15 71.41 39.99 12.64
-ntsc shared 4 15 71.42 39.31 8.79
-pal strong 1 24 98.98 8.88 8.30
-pal strong 2 24 98.98 6.25 5.64
-pal strong 4 24 98.98 4.42 3.90
-pal equal 1 24 98.98 16.37 16.51
-pal equal 2 24 98.98 11.34 10.96
-pal equal 4 24 98.98 7.95 7.34
-pal weak 1 24 95.09 29.34 17.63
-pal weak 2 24 98.91 19.24 18.16
-pal weak 4 24 98.98 13.06 12.85
-pal fade 1 0 71.37 41.27 n/a
-pal fade 2 24 97.37 16.76 14.57
-pal fade 4 24 98.98 9.37 8.78
-pal shared 1 0 71.37 41.27 n/a
-pal shared 2 0 71.46 40.01 n/a
-pal shared 4 0 71.42 39.33 n/a
+format scene lanes complete_fields on_time_pct fm_rmse luma_mae full_mae worst_rows
+ntsc strong 1 36 98.83 8.88 9.85 9.83 0
+ntsc strong 2 36 98.83 6.25 6.89 6.87 0
+ntsc strong 4 36 98.83 4.43 4.84 4.83 0
+ntsc equal 1 36 98.83 16.37 18.37 18.35 0
+ntsc equal 2 36 98.83 11.35 12.65 12.62 0
+ntsc equal 4 36 98.83 7.95 8.80 8.78 0
+ntsc weak 1 34 97.43 29.34 22.74 22.83 9
+ntsc weak 2 36 98.82 19.24 21.13 21.14 0
+ntsc weak 4 36 98.83 13.07 14.62 14.59 0
+ntsc fade 1 18 71.41 41.26 18.38 18.65 6
+ntsc fade 2 36 97.26 16.80 16.54 16.62 16
+ntsc fade 4 36 98.83 9.38 10.39 10.36 0
+ntsc shared 1 18 71.41 41.26 18.38 18.65 6
+ntsc shared 2 18 71.41 39.99 12.65 12.96 7
+ntsc shared 4 18 71.42 39.31 8.80 9.15 7
+pal strong 1 24 98.98 8.88 8.30 8.26 0
+pal strong 2 24 98.98 6.25 5.64 5.62 0
+pal strong 4 24 98.98 4.42 3.90 3.89 0
+pal equal 1 24 98.98 16.37 16.51 16.45 0
+pal equal 2 24 98.98 11.34 10.96 10.91 0
+pal equal 4 24 98.98 7.95 7.34 7.31 0
+pal weak 1 24 95.09 29.34 17.63 17.65 4
+pal weak 2 24 98.91 19.24 18.16 18.03 0
+pal weak 4 24 98.98 13.06 12.85 12.81 0
+pal fade 1 0 71.37 41.27 n/a n/a n/a
+pal fade 2 24 97.37 16.76 14.57 14.43 16
+pal fade 4 24 98.98 9.37 8.78 8.73 0
+pal shared 1 0 71.37 41.27 n/a n/a n/a
+pal shared 2 0 71.46 40.01 n/a n/a n/a
+pal shared 4 0 71.42 39.33 n/a n/a n/a
 format path payload_MB/s capacity_at_4_MB/s_pct
 ntsc FM-S8 15.360 26.0
 ntsc PRW1 11.599 34.5

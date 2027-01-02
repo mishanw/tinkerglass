@@ -219,6 +219,14 @@ test("G2 FM-S8 USB pacing preserves the NTSC and PAL line clocks", () => {
   }
 });
 
+test("G2 only releases held rows on uninterrupted same-field recovery", () => {
+  const exe = join(dir, "recovery");
+  execFileSync("cc", ["-std=gnu11", "-O2", "-DCVBS_OUT_YUV", "-DCVBS_ROW_SINK",
+    "-DTG_RECEIVER_LAYOUT=2", "test/g2_recovery_test.c", "view/fm_cvbs_demod.c",
+    "pigeon/encoder.c", "-lm", "-o", exe], { cwd: root });
+  execFileSync(exe, { timeout: 5000 });
+});
+
 test("G2 row decoder compares synchronized IQ lanes and rejects duplicate captures", () => {
   const exe = join(dir, "diversity");
   execFileSync("cc", ["-std=gnu11", "-O3", "-ffp-contract=off", "-DCVBS_OUT_YUV", "-DCVBS_ROW_SINK",
@@ -226,7 +234,7 @@ test("G2 row decoder compares synchronized IQ lanes and rejects duplicate captur
     "pigeon/encoder.c", "pigeon/receiver.c", "-lm", "-o", exe], { cwd: root });
   for (const standard of ["ntsc", "pal"]) {
     const input = execFileSync(signal, [standard], { maxBuffer: limit });
-    for (const scene of ["equal", "fade"]) {
+    for (const scene of ["equal", "fade", "shared"]) {
       const rows = execFileSync(exe, [scene], { input, encoding: "utf8" }).trim().split("\n")
         .map(line => Object.fromEntries(line.split(" ").slice(1).map(pair => {
           const [key, value] = pair.split("=");
@@ -234,6 +242,15 @@ test("G2 row decoder compares synchronized IQ lanes and rejects duplicate captur
         })));
       assert.deepEqual(rows.map(row => row.lanes), [1, 2, 4]);
       const [one, two, four] = rows;
+      if (scene === "shared") {
+        // Identical 15 ms fades. Count the top and bottom lines too.
+        for (const row of rows) {
+          if (standard === "ntsc") {
+            assert.ok(row.fields >= 6 && row.full_mae < 22 && row.worst_rows <= 12);
+          } else assert.equal(row.fields, 0);
+        }
+        continue;
+      }
       assert.ok(four.fields >= 7 && four.on_time > four.lines * 0.95);
       assert.ok(four.fm_rmse < two.fm_rmse && two.fm_rmse < one.fm_rmse);
       if (scene === "fade") assert.ok(four.on_time > one.on_time + 500);

@@ -31,25 +31,35 @@ The [pacing check](g2_pacing.c) sends the same generated 3,840,000 samples in 92
 
 Each of two standards uses five scenes and three deterministic noise seeds. Each 250 ms clip supplies one, two and four lanes from the same synthetic capture. The test uses a stationary color chart, fixed phase offsets and independent additive noise. In the rotating fade one receiver drops to amplitude 2 from 48 every 15 ms. In the shared fade all inputs drop together for 15 ms out of every 60 ms. These amplitudes are arbitrary digital units.
 
-NTSC results below sum complete PRW1 fields over three clips. Line sync is the fraction of decoder lines with an on-time sync pulse. Luma error is the mean absolute difference in 8-bit luma from a clean decode of the same stationary chart, excluding the first and last 12 rows and missing fields. Lower is better. Missing fields are reported separately because badly damaged fields can disappear from the error metric.
+The table sums complete NTSC fields over three clips. On-time sync is the fraction of decoder lines with a timely sync pulse. Full luma error measures mean absolute error in 8-bit luma against the clean stationary chart, including the first and last lines. The last column counts lines with mean absolute error above 40 in the worst delivered field. This is a comparison threshold, not a calibrated measure of visibility. Missing fields are counted separately. The [raw results](g2_comparison.txt) also retain the older luma metric that trims 12 rows from each edge.
 
-| Scene | Inputs | Complete fields | On-time sync | Luma error |
-|---|---:|---:|---:|---:|
-| Weak | 1 | 34 | 97.43% | 22.74 |
-| Weak | 2 | 36 | 98.82% | 21.13 |
-| Weak | 4 | 36 | 98.83% | 14.62 |
-| Rotating fade | 1 | 15 | 71.41% | 18.41 |
-| Rotating fade | 2 | 36 | 97.26% | 16.54 |
-| Rotating fade | 4 | 36 | 98.83% | 10.39 |
-| Shared fade | 1 | 15 | 71.41% | 18.41 |
-| Shared fade | 2 | 15 | 71.41% | 12.64 |
-| Shared fade | 4 | 15 | 71.42% | 8.79 |
+| Scene | Inputs | Complete fields | On-time sync | Full luma error | Worst affected lines |
+|---|---:|---:|---:|---:|---:|
+| Weak | 1 | 34 | 97.43% | 22.83 | 9 |
+| Weak | 2 | 36 | 98.82% | 21.14 | 0 |
+| Weak | 4 | 36 | 98.83% | 14.59 | 0 |
+| Rotating fade | 1 | 18 | 71.41% | 18.65 | 6 |
+| Rotating fade | 2 | 36 | 97.26% | 16.62 | 16 |
+| Rotating fade | 4 | 36 | 98.83% | 10.36 | 0 |
+| Shared fade | 1 | 18 | 71.41% | 18.65 | 6 |
+| Shared fade | 2 | 18 | 71.41% | 12.96 | 7 |
+| Shared fade | 4 | 18 | 71.42% | 9.15 | 7 |
 
-On PAL with shared fades all three paths delivered zero complete fields. See [all results](g2_comparison.txt).
+### Recovery after a fade
 
-### Receiver comparison
+The [early decoder](https://github.com/mishanw/tinkerglass/blob/d4bc867f/mods/analog/test/g2_comparison.txt) delivered 33 NTSC fields per path with shared fades. It could send predicted rows throughout a dropout. The [stricter decoder](https://github.com/mishanw/tinkerglass/blob/99794c4b/mods/analog/test/g2_comparison.txt) rejected badly damaged fields but also discarded an otherwise usable field when timing recovered during the first 12 lines. It completed 15 fields per path. A higher field count can hide severe distortion.
 
-The [earlier replay](https://github.com/mishanw/tinkerglass/blob/d4bc867f/mods/analog/test/g2_comparison.txt) and this run used byte-identical signed FM test inputs. The newer decoder completed 24 weak PAL fields on one simulated lane, up from 5. With shared NTSC fades it completed only 15 fields per path, down from 33. It suppresses predicted rows after prolonged sync loss. Lower luma error on surviving fields can hide a worse freeze or dropout. Check visible interruptions and recovery before calling either decoder better. These numbers compare the PRW1 decoders. The live FM path has a different field acceptance rule.
+The revised encoder holds up to six current row pairs when a field begins with low sync confidence. It releases them only if the same field remains locked, the next line is on time and at least eight on-time pulses have been counted in the first 12 lines. A gap, field change or missed row invalidates the held pairs. A healthy signal bypasses the buffer. The buffer costs 9,456 bytes per encoder plus bookkeeping. Twelve lines occupy about 0.77 ms of source time. This is not a measurement of display latency.
+
+Shared fades now yield 18 complete NTSC fields per path. PAL still delivers zero for that fade alignment. To shift the same fade through 24 offsets spaced 2.5 ms apart with noise seeds 1777 through 1800, run
+
+```sh
+python3 -I mods/analog/test/g2_compare.py --offsets
+```
+
+With one simulated input, the shifted test went from 112 to 114 NTSC fields. PAL stayed at 32. The two extra NTSC fields had five and six affected lines across their full height. The worst NTSC field in the wider sweep had 27 affected lines. These measurements apply to the PRW1 path. The host FM viewer has separate field acceptance logic.
+
+To test clean color and luma in the Cortex-A7 emulator with arm-none-eabi-gcc and QEMU installed, run `bash mods/analog/test/g2_rows_arm.sh`. This does not require a physical radio.
 
 ### Transport budget
 
