@@ -748,9 +748,10 @@ static void status(int mhz, int locking) {
 #endif
     const int battery = hud_battery_known();
     __atomic_store_n(&g_video, video, __ATOMIC_RELAXED);
-    const int db = phase_only() ? 0 : signal_db(peak, gain);
-    snprintf(t, sizeof t, "state=viewing\nlink=%d\nvideo=%d\nnoise=%u\nsync=%u\nlines=%u\nsignal_db=%d\nchannel=%s\nfreq_mhz=%d\nstandard=%s\nhud_battery=%d\n",
-             link, video, pct, n ? 100 * ok / n : 0, kept, db, g_name, mhz,
+    char level[40] = "";
+    if (!phase_only()) snprintf(level, sizeof level, "signal_db=%d\n", signal_db(peak, gain));
+    snprintf(t, sizeof t, "state=viewing\nlink=%d\nvideo=%d\nnoise=%u\nsync=%u\nlines=%u\n%schannel=%s\nfreq_mhz=%d\nstandard=%s\nhud_battery=%d\n",
+             link, video, pct, n ? 100 * ok / n : 0, kept, level, g_name, mhz,
              D.out_h == 288 ? "PAL" : "NTSC", battery);
     /* It is on flash: at once when something changed, else every 3 s (the service waits 6) */
     static int was = -1, same;
@@ -883,6 +884,9 @@ int main(int argc, char **argv) {
     pthread_t th, cl, pa;
     if (file && !(g_file = fopen(file, "rb"))) { perror(file); return 1; }
     if (!file && radio_open() < 0) return 1;
+    /* The G2 sender has already discarded IQ magnitude. Its FM steps
+     * cannot drive the Sparrow gain loop or select receiver antennas. */
+    if (phase_only()) { g_auto = 0; g_gain = 0; }
     const int fast = !file && g_auto && !fixed_flags;
     if (fast) g_gain = GAIN_FAST_START;
     if (!file) radio_gain(g_gain);
@@ -905,7 +909,8 @@ int main(int argc, char **argv) {
     if (pthread_create(&th, NULL, scaler, NULL) != 0) goto out;
     scaling = 1;
     if (later_start() < 0) goto out;
-    if (!fixed_flags) {
+    if (phase_only()) flags = 0;
+    else if (!fixed_flags) {
         flags = (set.wide ? RADIO_FLAGS_20 : RADIO_FLAGS)
               | (set.combine == 2 ? IQP_F_FOUR : set.combine ? IQP_F_COMBINE : 0u)
               | (set.combine == 2 && set.cp_offload ? IQP_F_CP_OFFLOAD : 0u)
@@ -914,7 +919,9 @@ int main(int argc, char **argv) {
     __atomic_store_n(&g_mrc4_dc, (flags & IQP_F_BW(15)) == IQP_F_BW(5) ? 3 : 2, __ATOMIC_RELAXED);
     g_flags = flags;
     if (!file && g_status) hud_start(hud_sample, TG_PATH_CONFIG "/" SETTINGS_FILE);   /* before first_in_line: not real-time */
-    if (!file && g_status) flight_log("picture starts: %s, %d MHz, %s MHz wide, gain %d, %s", g_name, mhz, (flags & IQP_F_BW(15)) == IQP_F_BW(5) ? "20" : "10", g_gain, shape_name(set.shape));
+    if (phase_only() && g_status)
+        flight_log("picture starts: %s, %d MHz, Pigeon, one stream, RF gain and antenna count unknown", g_name, mhz);
+    else if (!file && g_status) flight_log("picture starts: %s, %d MHz, %s MHz wide, gain %d, %s", g_name, mhz, (flags & IQP_F_BW(15)) == IQP_F_BW(5) ? "20" : "10", g_gain, shape_name(set.shape));
     if (!file && g_status && (flags & (IQP_F_COMBINE | IQP_F_FOUR)))
         flight_log("antennas: %s combined%s", (flags & IQP_F_FOUR) ? "all four" : "the best two",
                    (flags & IQP_F_CP_OFFLOAD) ? " (CP offload)" : "");
@@ -969,10 +976,10 @@ int main(int argc, char **argv) {
                 settings_apply(&set, &D.despike, &D.steady_black, &g_calm, &g_lowpass, &D.flywheel, &g_hold_lost);
             }
             later_call(LATER_READ, settings_fetch);
-            if (!file && !fixed_flags && set.wide != wide) { flight_log("bandwidth set to %s MHz: the picture starts again", set.wide ? "20" : "10"); rc = VIEW_RESTART; break; }
+            if (!file && !phase_only() && !fixed_flags && set.wide != wide) { flight_log("bandwidth set to %s MHz: the picture starts again", set.wide ? "20" : "10"); rc = VIEW_RESTART; break; }
             if (!file && set.shape != shape) { flight_log("picture shape set to %s: the picture starts again", shape_name(set.shape)); rc = VIEW_RESTART; break; }
-            if (!file && !fixed_flags && set.combine != combine) { flight_log("antennas: %s, the picture starts again", set.combine == 2 ? "all four combined" : set.combine ? "two combined" : "the best one"); rc = VIEW_RESTART; break; }
-            if (!file && !fixed_flags && set.combine == 2 && set.cp_offload != cp_off) { flight_log("CP offload %s: the picture starts again", set.cp_offload ? "on" : "off"); rc = VIEW_RESTART; break; }
+            if (!file && !phase_only() && !fixed_flags && set.combine != combine) { flight_log("antennas: %s, the picture starts again", set.combine == 2 ? "all four combined" : set.combine ? "two combined" : "the best one"); rc = VIEW_RESTART; break; }
+            if (!file && !phase_only() && !fixed_flags && set.combine == 2 && set.cp_offload != cp_off) { flight_log("CP offload %s: the picture starts again", set.cp_offload ? "on" : "off"); rc = VIEW_RESTART; break; }
         }
         if (g_status) flight_report(mhz, t, start);
     }

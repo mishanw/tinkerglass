@@ -69,8 +69,6 @@ static struct {
     unsigned stale, delivered;
     uint16_t seq;
     uint8_t phase;
-    int gain_db;                        /* software gain in dB, steered by the host AGC */
-    uint32_t gain_epoch;                /* incremented on each gain change */
 } R = { .fd = -1, .mu = PTHREAD_MUTEX_INITIALIZER };
 
 uint64_t now_us(void) {
@@ -367,26 +365,6 @@ static int submit(unsigned i) {
     return queue_urb(R.fd, &R.urb[i], R.buf + (size_t)i * URB_SIZE);
 }
 
-/* Software gain: scale FM-S8 step values by a dB factor.
- * The die's BCM43456 AGC handles RF gain internally; this amplifies the
- * demodulated FM deviation so the NTSC decoder can lock at different signal
- * levels.  Gain 0 dB = passthrough; positive = amplify; negative = attenuate.
- * Uses a 16-entry table (0..15 dB in integer steps, finer would be wasteful
- * on 8-bit samples).  Values above 15 dB clamp. */
-static const int16_t gain_mul[16] = {
-    256, 287, 322, 362, 406, 456, 512, 574,
-    644, 723, 811, 910, 1021, 1146, 1285, 1442
-};
-static void apply_gain(const int8_t *in, int8_t *out, unsigned n, int db) {
-    if (db <= 0) { if (in != out) memcpy(out, in, n); return; }
-    const int idx = db > 15 ? 15 : db;
-    const int16_t m = gain_mul[idx];
-    for (unsigned i = 0; i < n; i++) {
-        int16_t v = (int16_t)((int16_t)in[i] * m) >> 8;
-        out[i] = (int8_t)(v > 127 ? 127 : v < -128 ? -128 : v);
-    }
-}
-
 /* One bounded decoder block of phase steps. */
 static void take(const int8_t *step, unsigned n) {
     const uint64_t t = now_us();
@@ -411,14 +389,6 @@ static void take(const int8_t *step, unsigned n) {
     }
     if (full || stale) return;
 
-    /* Compute peak from raw step magnitudes (before gain).
-     * For FM-S8, peak = max |step[i]|: a proxy for FM deviation strength. */
-    uint16_t pk = 0;
-    for (unsigned i = 0; i < n; i++) {
-        unsigned a = (unsigned)(step[i] < 0 ? -step[i] : step[i]);
-        if (a > pk) pk = (uint16_t)a;
-    }
-
     radio_frame_t *f = &R.ring[R.wr % RING];
     uint8_t *ph = f->u.bytes + sizeof f->u.h;
     memset(&f->u.h, 0, sizeof f->u.h);
@@ -427,20 +397,12 @@ static void take(const int8_t *step, unsigned n) {
     f->u.h.fmt = IQP_FMT_PHASE8;
     f->u.h.n = (uint16_t)n;
     f->u.h.lost = lost;
-    f->u.h.peak = pk;
 
-    /* Apply software gain to step values before phase accumulation. */
-    int8_t gained[PHASE_BLOCK];
-    const int db = __atomic_load_n(&R.gain_db, __ATOMIC_ACQUIRE);
-    if (db > 0 && n <= PHASE_BLOCK) {
-        apply_gain(step, gained, n, db);
-        R.phase = pigeon_phase(R.phase, gained, ph, n);
-    } else {
-        R.phase = pigeon_phase(R.phase, step, ph, n);
-    }
-
+    /* FM steps encode frequency, including the sync tips. Scaling them
+     * cannot change the RF gain and can reverse the sign of a sync tip. */
+    R.phase = pigeon_phase(R.phase, step, ph, n);
     f->t_us = t;
-    f->gain_epoch = R.gain_epoch; f->gain = db; f->led = pk > 30 ? 1 : 0;
+    f->gain_epoch = 0; f->gain = 0; f->led = 0;
     pthread_mutex_lock(&R.mu);
     R.wr++;
     pthread_cond_signal(&R.cv);
@@ -540,7 +502,7 @@ static void *reader(void *arg) {
 }
 
 int radio_start(int antennas, uint32_t flags) {
-    (void)antennas; (void)flags;        /* one antenna; nothing of the Sparrow2 stream's to choose */
+    (void)antennas; (void)flags;        /* one FM stream; physical antenna count unknown */
     __atomic_store_n(&R.stop, 0, __ATOMIC_RELEASE);
     R.wr = R.rd = 0; R.phase = 0;
     memset(&R.probe, 0, sizeof R.probe);
@@ -576,11 +538,7 @@ void radio_done(void) {
 
 void radio_direct(void (*take_frame)(radio_frame_t *)) { (void)take_frame; }     /* never: radio_small() is 0 */
 int radio_small(void) { return 0; }
-void radio_gain(int db) {
-    if (db < -40) db = -40; if (db > 40) db = 40;
-    __atomic_store_n(&R.gain_db, db, __ATOMIC_RELEASE);
-    R.gain_epoch++;
-}
+void radio_gain(int db) { (void)db; }
 void radio_gain_again(int db) { radio_gain(db); }
 void radio_fields(uint32_t run, uint32_t at, uint32_t len16) { (void)run; (void)at; (void)len16; }
 void radio_stats(radio_stats_t *s) { pthread_mutex_lock(&R.mu); *s = R.st; pthread_mutex_unlock(&R.mu); }
