@@ -2,12 +2,13 @@
 
 **Recommendation** — Keep the single-stream receiver as the live reference. Test synchronized IQ combining ahead of the FM discriminator as a separate receiver option. Compare sending the combined FM stream with sending decoded rows on the same hardware before choosing where to decode video.
 
-This experiment starts at `5f1ba4aa`, the G2 revision reported to have shown a live but unstable picture. The two follow-up receiver builds are untested on goggles. Neither enables extra physical antennas.
+This experiment starts at `5f1ba4aa`, the G2 revision reported to have shown a live but unstable picture. Use the existing `users/mishanw/g2-analog` branch for the receiver. Keep the runtime review in [#382](https://github.com/tinkerglass-org/tinkerglass/pull/382) separate until a bench comparison establishes startup and picture parity. The following receiver builds are untested on goggles. None enables extra physical antennas.
 
 ## Receiver changes
 
 - `721431e5` separates the sample clock from USB arrival time. The first-light receiver inferred losses whenever delivery fell behind 15.36 million samples per second. The new clock records idle time and skips known discards once. Without sequence numbers, silent upstream loss remains unknown.
 - `a37d4231` also preserves FM steps. Multiplying discriminator output cannot increase RF gain. In the previous automatic startup path a step of −40 multiplied by 1,442 and narrowed to signed 16 bits before shifting could become +30. The G2 quick bar now reports line sync and the viewer avoids claims of measured RF strength or four-antenna reception.
+- `59fdd476` brings in the row decoder, player, scan detection, vertical lock and HUD changes from `c64a7cfe`. This is a selective integration. It keeps the original runtime, staging protocol and channel menu. Both branches already have equivalent sample pacing and unscaled FM steps.
 - [Diversity adapter](../pigeon/diversity.h) and [comparison](g2_diversity.c) exercise TinkerGlass MRC before the PRW1 row encoder. They run offline. The production USB stream has a single signed frequency step per sample, with no per-antenna complex samples or power measurements.
 
 ## Reproduce
@@ -34,17 +35,21 @@ NTSC results below sum complete PRW1 fields over three clips. Line sync is the f
 
 | Scene | Inputs | Complete fields | On-time sync | Luma error |
 |---|---:|---:|---:|---:|
-| Weak | 1 | 33 | 95.57% | 23.12 |
-| Weak | 2 | 33 | 98.53% | 21.61 |
-| Weak | 4 | 36 | 98.65% | 15.03 |
-| Rotating fade | 1 | 33 | 71.26% | 39.98 |
-| Rotating fade | 2 | 34 | 97.08% | 17.33 |
-| Rotating fade | 4 | 36 | 98.65% | 10.40 |
-| Shared fade | 1 | 33 | 71.26% | 39.98 |
-| Shared fade | 2 | 33 | 71.28% | 34.85 |
-| Shared fade | 4 | 33 | 71.28% | 31.74 |
+| Weak | 1 | 34 | 97.43% | 22.74 |
+| Weak | 2 | 36 | 98.82% | 21.13 |
+| Weak | 4 | 36 | 98.83% | 14.62 |
+| Rotating fade | 1 | 15 | 71.41% | 18.41 |
+| Rotating fade | 2 | 36 | 97.26% | 16.54 |
+| Rotating fade | 4 | 36 | 98.83% | 10.39 |
+| Shared fade | 1 | 15 | 71.41% | 18.41 |
+| Shared fade | 2 | 15 | 71.41% | 12.64 |
+| Shared fade | 4 | 15 | 71.42% | 8.79 |
 
-There are counterexamples. On PAL with shared fades, all three paths delivered zero complete fields. In the equal PAL scene the two-input run completed 19 fields against 24 for both one and four. See [all results](g2_comparison.txt). A higher field count alone is insufficient evidence of picture quality.
+On PAL with shared fades all three paths delivered zero complete fields. See [all results](g2_comparison.txt).
+
+### Receiver comparison
+
+The [earlier replay](https://github.com/mishanw/tinkerglass/blob/d4bc867f/mods/analog/test/g2_comparison.txt) and this run used byte-identical signed FM test inputs. The newer decoder completed 24 weak PAL fields on one simulated lane, up from 5. With shared NTSC fades it completed only 15 fields per path, down from 33. It suppresses predicted rows after prolonged sync loss. Lower luma error on surviving fields can hide a worse freeze or dropout. Check visible interruptions and recovery before calling either decoder better. These numbers compare the PRW1 decoders. The live FM path has a different field acceptance rule.
 
 ### Transport budget
 
@@ -59,4 +64,4 @@ This models payload only. The 4 MB/s figure is a reported operating point. It do
 
 The [HaloOS guide](https://halo.racecopter.io/analog.html) describes four-antenna combining and radio-side row decoding. The [public source](https://github.com/shambler123/HaloOS-Core/tree/19090aade4eb398b41044f349bf59669f7816fce) omits the analog radio image. This comparison uses TinkerGlass code and generated inputs. It does not execute HaloOS, validate any antenna mask or measure RF sensitivity, flight distance, latency or display quality.
 
-First verify the two single-stream revisions on the same channel with the same camera and report input rate, discarded blocks, on-time lines, visible field continuity and loss recovery. Next establish which IQ lanes are simultaneous, fresh and independently responsive before considering live combining. The replay tool accepts interleaved signed IQ8 in I0 Q0 through I3 Q3 order in explicit `iq8x4` mode. It rejects constant or duplicated blocks, which cannot by itself prove antenna independence. Use complete 3,840-sample blocks. Compare identical fades with controlled attenuation and measure camera-to-panel time separately.
+First compare `a37d4231` and `59fdd476` on the same channel with the same camera and report input rate, discarded blocks, on-time lines, visible field continuity and loss recovery. Next establish which IQ lanes are simultaneous, fresh and independently responsive before considering live combining. The replay tool accepts interleaved signed IQ8 in I0 Q0 through I3 Q3 order in explicit `iq8x4` mode. It rejects constant or duplicated blocks, which cannot by itself prove antenna independence. Use complete 3,840-sample blocks. Compare identical fades with controlled attenuation and measure camera-to-panel time separately.
