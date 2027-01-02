@@ -348,6 +348,25 @@ static void resolve(void *h, ew_syms_t *s)
 }
 
 /* The loader runs before dji_glasses has loaded libew_gls.so. */
+#if TG_RECEIVER_LAYOUT == 2
+static void *g2_stock_ui_worker(void *arg)
+{
+    (void)arg;
+    for (int i = 0; i < 160; i++) {
+        void *h = dlopen("libew_gls.so", RTLD_NOW | RTLD_NOLOAD);
+        if (!h) h = dlopen("/system/lib64/libew_gls.so", RTLD_NOW | RTLD_NOLOAD);
+        if (h) {
+            stock_ui_start(H);
+            TG_LOG(H, TG_INFO, "g2: stock_ui started (notification filter only)");
+            return NULL;
+        }
+        usleep(250 * 1000);
+    }
+    TG_LOG(H, TG_WARN, "g2: stock_ui not started (libew_gls.so never loaded)");
+    return NULL;
+}
+#endif
+
 static void *worker(void *arg)
 {
     (void)arg;
@@ -404,7 +423,19 @@ int tg_mod_init(const tg_host *host)
     pthread_attr_destroy(&a);
     if (r != 0) TG_LOG(H, TG_ERROR, "off: no worker thread");
 #else
-    TG_LOG(H, TG_INFO, "g2: skipping EW hooks (file-based activation only)");
+    /* G2: the full menu-row EW hooks are not ported, but stock_ui's notification
+     * filtering (drop "Connecting to Avata" / "Connection failed" popups) works
+     * because the key symbols resolve on V01.15's libew_gls.so.  Poll for the
+     * library like the G3 worker does, then call stock_ui_start only. */
+    {
+        pthread_t th;
+        pthread_attr_t a;
+        pthread_attr_init(&a);
+        pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+        int r = pthread_create(&th, &a, g2_stock_ui_worker, NULL);
+        pthread_attr_destroy(&a);
+        if (r != 0) TG_LOG(H, TG_ERROR, "g2: no stock_ui worker thread");
+    }
 #endif
     if (analog_entry_start(host) != 0)   /* consumes the press files */
         TG_LOG(H, TG_ERROR, "off: no entry thread");
