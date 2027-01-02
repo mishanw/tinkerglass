@@ -27,6 +27,7 @@ int main(int argc, char **argv) {
     static fm_cvbs_demod_t d;
     static pigeon_history_t history;
     fm_cvbs_init(&d, PIGEON_RATE, 1);
+    d.recover_line_period = 1;
     d.despike = CVBS_CLICK_IMPULSES;
     d.steady_black = 1;
     d.invert_fm = argc == 2;

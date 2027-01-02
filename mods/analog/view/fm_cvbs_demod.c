@@ -984,6 +984,9 @@ void fm_cvbs_init(fm_cvbs_demod_t *d, uint32_t sample_rate_hz, int enable_color)
     if (sample_rate_hz == 0) sample_rate_hz = 15360000u;
     d->sample_rate_hz = sample_rate_hz;
     d->enable_color   = enable_color;
+#ifdef CVBS_ROW_SINK
+    d->recover_line_period = 1;
+#endif
     d->despike        = CVBS_CLICK_SPIKES;
     d->force_std      = CVBS_STD_AUTO;
     d->detected_std   = CVBS_STD_NTSC;
@@ -1772,19 +1775,18 @@ static int field_sync(fm_cvbs_demod_t *d, float frac)
     }
     d->lines_last_field = d->cur_line;
     std_vote(d, d->cur_line);
-#ifdef CVBS_ROW_SINK
     /* After noise, p_clamp can keep the loop on the other standard's
      * line clock indefinitely. The clocks differ by about 0.7%, far
      * beyond crystal drift. Correct only during acquisition and only
      * when the measured field also agrees with the standard vote. */
     const float expected_lines = d->detected_std == CVBS_STD_PAL ? 312.5f : 262.5f;
-    if (d->hsync_locked && s > expected_lines - 4 && s < expected_lines + 4 &&
+    if (d->recover_line_period && d->hsync_locked && s > expected_lines - 4 && s < expected_lines + 4 &&
         (d->p_est < .996f * d->nom_line_samples || d->p_est > 1.004f * d->nom_line_samples)) {
+        ++d->line_period_corrections;
         d->p_est = d->nom_line_samples;
         d->h_lines = 0;
         d->v_have = 0;
     }
-#endif
     update_fly(d);
     /* A field is a whole number of half lines long. Two in a row of the same length lock the field flywheel. */
     const float len = (float)(int)(2.0f * s + 0.5f) * 0.5f;

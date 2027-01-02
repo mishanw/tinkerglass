@@ -294,3 +294,13 @@ test("FM replay locates a missing burst while field timing remains locked", () =
     assert.match(partial, /\n0,5121,/);
   }
 });
+
+test("G2 FM viewer reacquires the line period after locking to the other standard", () => {
+  const exe = join(dir, "fm-clock");
+  execFileSync("cc", ["-std=gnu11", "-O3", "-ffp-contract=off", "-DCVBS_OUT_YUV",
+    "test/g2_clock_test.c", "view/fm_cvbs_demod.c", "-lm", "-o", exe], { cwd: root });
+  for (const standard of ["ntsc", "pal"]) {
+    const input = execFileSync(signal, [standard], { maxBuffer: limit });
+    for (const mode of ["clean", "disturb"]) execFileSync(exe, [standard, mode], { input });
+  }
+});

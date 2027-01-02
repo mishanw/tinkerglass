@@ -55,6 +55,7 @@ typedef enum {
 typedef struct {
     /* Configuration */
     uint32_t sample_rate_hz;   /* e.g. 15360000 or 7680000 */
+    int      recover_line_period; /* Pigeon: correct a wrong-standard line clock during field acquisition */
     int      enable_color;     /* 1 = quadrature chroma + color killer, 0 = luma only */
     int      invert_fm;        /* 0 = standard FPV (sync = lower freq), 1 = inverted */
     int      despike;          /* click filter of the phase8 path: CVBS_CLICK_* (default CVBS_CLICK_SPIKES) */
@@ -110,6 +111,7 @@ typedef struct {
     uint8_t  line_noise[288];  /* per line drawn: its longest stretch of noise, in 64 samples (4.2 us) */
 
     /* Telemetry / lock diagnostics */
+    uint32_t line_period_corrections;
     uint32_t hsync_count;
     uint32_t hsync_on_time;    /* those that came one line after the last, within 1 us: line_ctr counts all lines */
     uint32_t vsync_count;

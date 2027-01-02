@@ -743,12 +743,14 @@ static void trace_g2(int mhz, int locking, unsigned n, unsigned ok, unsigned all
     }
     fprintf(stderr, "g2_trace us=%llu mhz=%d fields=%u clear=%u total_lines=%u on_time_pct=%u noise_pct=%u acquiring=%d link=%d video=%d "
                     "attempt_total=%u accepted_total=%u recycled_total=%u inferred_drop_total=%u "
-                    "push_error_total=%u mem_sync_error_total=%u vertical=%d samples=%llu discarded=%llu overruns=%u superseded_total=%u expired_total=%u transport=%s\n",
+                    "push_error_total=%u mem_sync_error_total=%u vertical=%d samples=%llu discarded=%llu overruns=%u superseded_total=%u expired_total=%u transport=%s clock_repairs=%lld period_samples=%.2f color_snapshot=%d\n",
             (unsigned long long)now_us(), mhz, n, ok, all, kept, pct, locking, link, video,
             ds.pushed, ds.accepted, ds.shown, ds.dropped, ds.errors, ds.sync_errors, vertical,
             (unsigned long long)received, (unsigned long long)discarded, rs.overruns,
             __atomic_load_n(&row_superseded, __ATOMIC_RELAXED),
-            __atomic_load_n(&row_expired, __ATOMIC_RELAXED), rows ? "PRW1" : "FM-S8");
+            __atomic_load_n(&row_expired, __ATOMIC_RELAXED), rows ? "PRW1" : "FM-S8",
+            rows ? -1LL : (long long)D.line_period_corrections,
+            rows ? -1.0 : (double)D.p_est, rows ? -1 : D.color_locked);
     last_packed = packed;
     last_lost = lost;
 }
@@ -969,6 +971,7 @@ int main(int argc, char **argv) {
     g_height = set.shape == PIC_SHAPE_2X ? PIC_2X_H : PIC_H;
     picture_init(g_width, g_height);
     fm_cvbs_init(&D, RADIO_RATE, 1);
+    D.recover_line_period = phase_only();
     settings_apply(&set, &D.despike, &D.steady_black, &g_calm, &g_lowpass, &D.flywheel, &g_hold_lost);
     if (screen_open(g_width, g_height, still_wanted) < 0) goto out;
     show_black();

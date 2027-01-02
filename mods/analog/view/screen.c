@@ -144,11 +144,7 @@ static int lease_take(void) {
         char line[64];
         memset(line, ' ', sizeof line);
         /* the joystick pushed up is ours while the UI shows nothing that takes the buttons: the quick bar (quickkey.c) */
-#if TG_RECEIVER_LAYOUT == 2
-        const int alpha = 0;
-#else
         const int alpha = 255;
-#endif
         int n = snprintf(line, sizeof line, "%d alpha=%d keys=%d", (int)getpid(), alpha, TG_KEY_UP_CODE);
         if (n <= 0 || n >= (int)sizeof line) { close(fd); return -1; }
         line[n] = ' '; line[sizeof line - 1] = '\n';
