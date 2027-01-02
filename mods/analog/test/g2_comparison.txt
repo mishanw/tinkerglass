@@ -1,0 +1,36 @@
+format scene lanes complete_fields on_time_pct fm_rmse luma_mae
+ntsc strong 1 36 98.65 8.88 9.85
+ntsc strong 2 36 98.65 6.25 6.88
+ntsc strong 4 36 98.65 4.43 4.84
+ntsc equal 1 34 98.59 16.37 19.50
+ntsc equal 2 36 98.65 11.35 12.78
+ntsc equal 4 36 98.65 7.95 8.79
+ntsc weak 1 33 95.57 29.34 23.12
+ntsc weak 2 33 98.53 19.24 21.61
+ntsc weak 4 36 98.65 13.07 15.03
+ntsc fade 1 33 71.26 41.26 39.98
+ntsc fade 2 34 97.08 16.80 17.33
+ntsc fade 4 36 98.65 9.38 10.40
+ntsc shared 1 33 71.26 41.26 39.98
+ntsc shared 2 33 71.28 39.99 34.85
+ntsc shared 4 33 71.28 39.31 31.74
+pal strong 1 24 98.82 8.88 8.36
+pal strong 2 24 98.82 6.25 5.64
+pal strong 4 24 98.82 4.42 3.90
+pal equal 1 24 98.82 16.37 18.68
+pal equal 2 19 90.08 11.34 11.48
+pal equal 4 24 98.82 7.95 7.36
+pal weak 1 5 93.79 29.34 21.54
+pal weak 2 24 97.45 19.24 20.56
+pal weak 4 24 98.82 13.06 13.90
+pal fade 1 0 67.13 41.27 n/a
+pal fade 2 23 95.81 16.76 15.68
+pal fade 4 24 98.82 9.37 8.93
+pal shared 1 0 67.13 41.27 n/a
+pal shared 2 0 71.43 40.01 n/a
+pal shared 4 0 55.20 39.33 n/a
+format path payload_MB/s capacity_at_4_MB/s_pct
+ntsc FM-S8 15.360 26.0
+ntsc PRW1 11.599 34.5
+pal FM-S8 15.360 26.0
+pal PRW1 11.610 34.5
