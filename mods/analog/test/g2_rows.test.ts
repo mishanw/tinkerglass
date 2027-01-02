@@ -304,3 +304,24 @@ test("G2 FM viewer reacquires the line period after locking to the other standar
     for (const mode of ["clean", "disturb"]) execFileSync(exe, [standard, mode], { input });
   }
 });
+
+test("G2 FM viewer follows a change of standard in either direction", () => {
+  const probe = join(dir, "switch");
+  execFileSync("cc", ["-std=gnu11", "-O3", "-ffp-contract=off", "-DCVBS_OUT_YUV",
+    "test/g2_stability.c", "-lm", "-o", probe], { cwd: root });
+  const ntsc = execFileSync(signal, ["ntsc"], { maxBuffer: limit });
+  const pal = execFileSync(signal, ["pal"], { maxBuffer: limit });
+  for (const input of [Buffer.concat([ntsc, pal]), Buffer.concat([pal, ntsc])]) {
+    const lines = execFileSync(probe, { input, encoding: "utf8" }).trim().split("\n");
+    const columns = lines.shift()!.split(",");
+    // After the 250 ms switch, inspect the final 100 ms of active picture.
+    assert.equal(lines.length, 25);
+    for (const line of lines.slice(-5)) {
+      const w = Object.fromEntries(line.split(",").map((v, i) => [columns[i], Number(v)]));
+      assert.ok(w.active_rows > 100);
+      assert.equal(w.vlocked_rows, w.active_rows);
+      assert.equal(w.color_rows, w.active_rows);
+      assert.equal(w.row_rewinds, 0);
+    }
+  }
+});

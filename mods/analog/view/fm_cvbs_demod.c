@@ -1698,7 +1698,11 @@ static int line_done(fm_cvbs_demod_t *d)
      * PAL field finish so its length can overturn an old NTSC vote. */
     const int maxl = 350;
 #else
-    const int maxl = d->missed_hsync > 0 ? (d->detected_std == CVBS_STD_PAL ? 314 : 264) : 350;
+    /* On G2 an NTSC clock can miss PAL syncs during acquisition. Wrapping
+     * at line 264 hides every 312.5-line field from the standard vote. */
+    const int wait_pal = d->detected_std == CVBS_STD_PAL ||
+                         (d->recover_line_period && d->force_std == CVBS_STD_AUTO && d->hsync_locked);
+    const int maxl = d->missed_hsync > 0 ? (wait_pal ? 314 : 264) : 350;
 #endif
     if (d->cur_line >= maxl) {
         d->cur_line = 0;
