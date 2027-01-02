@@ -1356,6 +1356,10 @@ static void decode_scanline(fm_cvbs_demod_t *d, const int16_t *line, int avail, 
         }
     }
 
+#ifdef CVBS_TRACE_ACTIVE_LINE
+    CVBS_TRACE_ACTIVE_LINE(d, y, use_chroma);
+#endif
+
     /* ---- Where pixel 0 sits: integer sample plus a 1/8-sample phase ---- */
     const int q8 = (int)((frac + d->geo_f0[si]) * (float)CVBS_PX_PHASES + 0.5f);
     const int shift = q8 / CVBS_PX_PHASES, ph = q8 % CVBS_PX_PHASES;

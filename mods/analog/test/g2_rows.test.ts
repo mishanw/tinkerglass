@@ -269,3 +269,28 @@ test("G2 row decoder compares synchronized IQ lanes and rejects duplicate captur
   for (let i = 0; i < input.length; i += 8) input.copy(input, i + 6, i, i + 2);
   assert.equal(result(input), 2);
 });
+
+test("FM replay locates a missing burst while field timing remains locked", () => {
+  const probe = join(dir, "stability");
+  execFileSync("cc", ["-std=gnu11", "-O3", "-ffp-contract=off", "-DCVBS_OUT_YUV",
+    "test/g2_stability.c", "-lm", "-o", probe], { cwd: root });
+  for (const format of ["ntsc", "pal"]) {
+    const input = execFileSync(signal, [format, "burst-loss"], { maxBuffer: limit });
+    const lines = execFileSync(probe, { input, encoding: "utf8" }).trim().split("\n");
+    const columns = lines.shift()!.split(",");
+    const windows = lines.map(line => Object.fromEntries(line.split(",").map((v,i) => [columns[i], Number(v)])));
+    assert.equal(windows.length, 13);
+    assert.equal(windows.at(-1)!.end_sample, input.length);
+    // Allow automatic standard detection to settle before the induced dropout.
+    for (const window of windows.slice(5)) {
+      assert.ok(window.active_rows > 100);
+      assert.equal(window.vlocked_rows, window.active_rows);
+      assert.equal(window.row_rewinds, 0);
+      if (window.start_sample >= 1843200 && window.end_sample <= 2764800)
+        assert.ok(window.color_rows <= 2);
+      else assert.ok(window.color_rows >= window.active_rows * 0.95);
+    }
+    const partial = execFileSync(probe, { input: input.subarray(0,5121), encoding: "utf8" });
+    assert.match(partial, /\n0,5121,/);
+  }
+});

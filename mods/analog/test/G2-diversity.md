@@ -85,3 +85,16 @@ This models payload only. The 4 MB/s figure is a reported operating point. It do
 The [HaloOS guide](https://halo.racecopter.io/analog.html) describes four-antenna combining and radio-side row decoding. The [public source](https://github.com/shambler123/HaloOS-Core/tree/19090aade4eb398b41044f349bf59669f7816fce) omits the analog radio image. This comparison uses TinkerGlass code and generated inputs. It does not execute HaloOS, validate any antenna mask or measure RF sensitivity, flight distance, latency or display quality.
 
 First compare `a37d4231` and `59fdd476` on the same channel with the same camera and report input rate, discarded blocks, on-time lines, visible field continuity and loss recovery. Next establish which IQ lanes are simultaneous, fresh and independently responsive before considering live combining. The replay tool accepts interleaved signed IQ8 in I0 Q0 through I3 Q3 order in explicit `iq8x4` mode. It rejects constant or duplicated blocks, which cannot by itself prove antenna independence. Use complete 3,840-sample blocks. Compare identical fades with controlled attenuation and measure camera-to-panel time separately.
+
+### Diagnose an FM picture jumping or losing color
+
+Use a contiguous signed FM-S8 recording at 15.36 MS/s. Run from the analog mod directory.
+
+```sh
+cc -std=gnu11 -O3 -ffp-contract=off -DCVBS_OUT_YUV test/g2_stability.c -lm -o /tmp/g2-stability
+/tmp/g2-stability < capture.s8 > timeline.csv
+```
+
+Use `--invert` for an inverted discriminator. The probe applies the default impulse filter, steady black level, flywheel and repeated-block handling. It groups decoder callbacks into 20 ms windows of input samples. USB arrival time can differ. The last window may be short. `active_rows` counts line decodes. `color_rows` counts their color-burst acceptances. `vlocked_rows` reports field lock during those same decodes. `row_rewinds` counts non-increasing active row numbers within one decoder field. Ended fields can include flywheel predictions. Skips can advance the decoder clock. Treat these as decoder observations. A display clip is needed to tell what reached the panel.
+
+In a fixed-camera clip, first locate the visible jump or gray interval. Compare the matching input window with its neighbors. A fall in color acceptance during stable vertical lock points toward the burst path. Concurrent loss of field timing or repeated input warrants checking reception and transport first. If decoded pixels are steady while the panel jumps, inspect field ordering, queue timestamps and presentation. For a PRW1 capture start with row geometry, checksums, field IDs and transmitted pixels. PRW1 does not carry the original color burst.

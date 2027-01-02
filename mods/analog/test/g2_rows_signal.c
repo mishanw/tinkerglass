@@ -7,13 +7,15 @@
 int main(int argc, char **argv) {
     if ((argc != 2 && argc != 3) || (strcmp(argv[1], "pal") && strcmp(argv[1], "ntsc"))) return 2;
     pal = !strcmp(argv[1], "pal");
-    int osd = 0, no_vertical = 0, faded = 0;
+    int osd = 0, no_vertical = 0, faded = 0, burst_loss = 0;
     double chroma = 0.7;
     if (argc == 3) {
         if (!strcmp(argv[2], "grey"))
             chroma = 0;
         else if (!strcmp(argv[2], "opposite"))
             chroma = -chroma;
+        else if (!strcmp(argv[2], "burst-loss"))
+            burst_loss = 1;
         else if (!pal && !strcmp(argv[2], "osd"))
             osd = 1;
         else if (!pal && !strcmp(argv[2], "horizontal"))
@@ -29,6 +31,10 @@ int main(int argc, char **argv) {
     for (long i = 0; i < 3840000; i++) {
         const double t = i / FS;
         double level = composite(t, 1, chroma);
+        if (burst_loss && t >= .120 && t < .180 && fmod(t,FIELD) >= 3*LINE) {
+            const double us = fmod(t,LINE) * 1e6;
+            if (us > 5.6 && us < 7.8) level = 0;
+        }
         if (no_vertical) {
             double us = fmod(t, LINE) * 1e6;
             level = us < 4.7               ? -40
